@@ -1,13 +1,63 @@
 # imhear-backend
 
-ImHear의 Java 21 · Spring Boot · MySQL · Redis · Kafka 저장소입니다. 담당 범위는 B의 인증·권한·모의계좌·거래·알림·SSE, A의 금융 조회 계약입니다.
+Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 초기 개발 환경입니다.
+빈 애플리케이션과 Actuator 기본 health만 제공하며 제품 API·DB·외부 서비스는 연결하지 않습니다.
 
-## 계약과 검증
+## 준비
 
-사용자 승인, 멱등성, 착오 방지 검사는 Spring Boot가 담당한다. 주문, 잔고, 원장 및 Outbox 일관성은 MySQL 트랜잭션에서 보장한다.
+- Eclipse Temurin JDK 21 LTS
+- Docker Desktop (컨테이너 실행 시에만 필요)
 
-인수 검증 기준은 타 사용자 승인 거부, 동시 중복 승인에서 체결 1건, stale 시세 거절, SSE 재연결과 사용자별 이력 격리입니다.
+Maven은 별도 설치하지 않고 Wrapper로 실행합니다. `.java-version`, Maven, CI, Docker 모두 Java 21을 사용합니다.
+Maven Enforcer는 다른 Java 버전으로 빌드하면 명확한 오류를 반환합니다.
 
-현재 폴더에는 협업 설정이 들어 있습니다. 서비스 코드와 테스트 하네스가 추가되면 이 위치에 설치, 실행, 검사 명령을 기록합니다. 네 저장소를 함께 여는 경우 상위 작업공간의 `docs/architecture/README.md`와 `docs/team-workflow.md`에서 공용 설계와 PR 흐름을 확인할 수 있습니다.
+현재 PC의 PowerShell에서는 세션에 다음 경로를 지정합니다. 다른 PC에서는 설치된 JDK 21 경로로 바꿉니다.
+기존 JDK는 삭제하지 않으며, 시스템 전역 Java 설정도 변경하지 않습니다.
 
-[에이전트 개발 지침](AGENTS.md)
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot'
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+.\mvnw.cmd --version
+```
+
+## 설치·검증·실행
+
+Windows PowerShell:
+
+```powershell
+.\mvnw.cmd -B -ntp verify
+.\mvnw.cmd spring-boot:run
+```
+
+macOS / Linux:
+
+```sh
+chmod +x mvnw
+./mvnw -B -ntp verify
+./mvnw spring-boot:run
+```
+
+- 기본 포트: 8080
+- 기동 확인: http://127.0.0.1:8080/actuator/health
+- `verify`는 컨텍스트 기동 검사와 실행 JAR 패키징을 수행합니다.
+- 기본 프로필: `local`. 실제 자격 증명 없이 실행합니다.
+- `.env.example`은 템플릿입니다. Spring Boot는 `.env`를 자동으로 읽지 않으므로 로컬 실행 시 셸 환경 변수로 설정합니다.
+
+## Docker
+
+```powershell
+docker compose up --build -d
+docker compose down
+```
+
+Compose는 로컬 `.env`의 선택적 포트/프로필 설정을 읽습니다.
+CI는 Java 21 Maven 검증과 이미지 빌드를 수행합니다. 운영 배포·DB·Redis·Kafka 연동은 후속 이슈입니다.
+
+## 협업
+
+[개발 지침](AGENTS.md)을 따릅니다. 초기 설정은 [#1](https://github.com/im-hear/imhear-backend/issues/1)에서 관리합니다.
+
+## 초기 설정 검증 기록
+
+2026-12-01 로컬 검증: Java 21 Maven verify, 컨텍스트 테스트 1개, JAR 패키징, Docker 이미지 빌드와 /actuator/health UP 통과.
+GitHub Actions는 설정만 추가했으며 원격 실행 결과는 아직 없습니다.
