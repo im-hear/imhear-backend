@@ -59,6 +59,7 @@ CI는 Java 21 Maven 검증과 이미지 빌드를 수행합니다. 운영 배포
 - [공통 개발 규칙](docs/engineering/team-rules.md)
 - [저장소별 개발 기준](docs/engineering/development.md)
 - [Codex·팀 코드 리뷰](docs/engineering/code-review.md)
+- [보안 검토 정책](SECURITY.md)
 
 [개발 지침](AGENTS.md)을 따릅니다. 초기 설정은 [#1](https://github.com/im-hear/imhear-backend/issues/1)에서 관리합니다.
 
