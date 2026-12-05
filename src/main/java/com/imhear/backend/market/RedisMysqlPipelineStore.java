@@ -21,6 +21,7 @@ final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseable {
     private final JdbcTemplate jdbc;
     private final LettuceConnectionFactory redisFactory;
     private final StringRedisTemplate redis;
+    private final boolean restFallback;
 
     RedisMysqlPipelineStore(
             String dbUrl,
@@ -30,7 +31,9 @@ final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseable {
             int redisPort,
             String redisUser,
             String redisPassword,
-            int redisDatabase) {
+            int redisDatabase,
+            boolean restFallback) {
+        this.restFallback = restFallback;
         HikariConfig config = new HikariConfig();
         config.setJdbcUrl(dbUrl);
         config.setUsername(dbUser);
@@ -79,7 +82,7 @@ final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseable {
 
     @Override
     public Optional<String> persistedQuote(String dataset, String symbol) {
-        return jdbc
+        Optional<String> tick = jdbc
                 .query(
                         "SELECT payload FROM processing_latest WHERE dataset=? AND symbol=?",
                         (rs, index) -> rs.getString(1),
@@ -88,12 +91,34 @@ final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseable {
                 .stream()
                 .filter(java.util.Objects::nonNull)
                 .findFirst();
+        if (tick.isPresent() || !restFallback) {
+            return tick;
+        }
+        return jdbc
+                .query(
+                        "SELECT payload FROM market_rest_quotes WHERE dataset=? AND symbol=?",
+                        (rs, index) -> rs.getString(1),
+                        dataset,
+                        symbol)
+                .stream()
+                .findFirst();
     }
 
     @Override
     public List<String> minuteBars(String dataset, String symbol, Instant start, Instant end) {
-        return jdbc.query(
+        List<String> ticks = jdbc.query(
                 "SELECT payload FROM processing_bars WHERE dataset=? AND symbol=? AND minute>=? AND minute<? ORDER BY minute LIMIT 10081",
+                (rs, index) -> rs.getString(1),
+                dataset,
+                symbol,
+                Timestamp.from(start),
+                Timestamp.from(end));
+        if (!ticks.isEmpty() || !restFallback) {
+            return ticks;
+        }
+        // 원천이 다른 봉을 섞어 거래량을 이중 합산하지 않는다.
+        return jdbc.query(
+                "SELECT payload FROM market_rest_bars WHERE dataset=? AND symbol=? AND minute>=? AND minute<? ORDER BY minute LIMIT 10081",
                 (rs, index) -> rs.getString(1),
                 dataset,
                 symbol,

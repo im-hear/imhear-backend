@@ -23,7 +23,8 @@ public final class MarketData {
             boolean sample,
             long maxAgeSeconds,
             String policyVersion,
-            String previousClose) {}
+            String previousClose,
+            Instant chartAsOf) {}
 
     public record Bar(
             Instant start,

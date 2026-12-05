@@ -74,10 +74,15 @@ public class MarketService {
         if (!eventId.matches("[a-f0-9]{64}")) {
             throw MarketFailure.unavailable();
         }
-        Instant asOf = instant(n, "eventTime");
+        boolean rest = n.path("source").asString("").equals("kis-rest-price");
+        if (rest && (!n.path("eventTime").isNull() || settings.dataset().startsWith("replay-"))) {
+            throw MarketFailure.unavailable();
+        }
+        Instant asOf = rest ? null : instant(n, "eventTime");
+        Instant chartAsOf = rest ? (n.path("chartAsOf").isNull() ? null : instant(n, "chartAsOf")) : asOf;
         Instant received = instant(n, "receivedAt");
         boolean sample = settings.dataset().startsWith("replay-");
-        String status = quoteStatus(asOf, sample);
+        String status = rest ? "unverified" : quoteStatus(asOf, sample);
         return new MarketData.Quote(
                 1,
                 settings.dataset(),
@@ -87,13 +92,14 @@ public class MarketService {
                 asOf,
                 received,
                 eventId,
-                "kis-ticks",
+                rest ? "kis-rest-price" : "kis-ticks",
                 status,
                 "unknown",
                 sample,
                 settings.maxAgeSeconds(),
                 "provisional-v1",
-                null);
+                null,
+                chartAsOf);
     }
 
     public MarketData.Bars bars(String symbol, Instant start, Instant end, int interval) {
@@ -113,6 +119,10 @@ public class MarketService {
             // 수집된 분만 집계하고 미수집 구간은 가상의 봉으로 채우지 않는다.
             var groups = new TreeMap<Instant, List<JsonNode>>();
             var seen = new HashSet<Instant>();
+            String source = raw.isEmpty() ? "kis-ticks" : text(document(raw.getFirst()), "source");
+            if (!Set.of("kis-ticks", "kis-rest-minute").contains(source)) {
+                throw MarketFailure.unavailable();
+            }
             Instant previous = null;
             for (String item : raw) {
                 JsonNode n = document(item);
@@ -123,7 +133,7 @@ public class MarketService {
                         || !seen.add(time)
                         || (previous != null && time.isBefore(previous))
                         || n.path("intervalSeconds").asInt() != 60
-                        || !text(n, "source").equals("kis-ticks")
+                        || !text(n, "source").equals(source)
                         || !text(n, "status").equals("provisional")
                         || !text(n, "coverage").equals("unknown")) {
                     throw MarketFailure.unavailable();
@@ -139,7 +149,7 @@ public class MarketService {
                         throw MarketFailure.unavailable();
                     }
                 }
-                positiveLong(n, "volume");
+                volume(n);
                 positiveLong(n, "version");
                 Instant bucket =
                         Instant.ofEpochSecond(Math.floorDiv(time.getEpochSecond(), interval * 60L) * interval * 60L);
@@ -157,7 +167,7 @@ public class MarketService {
                     start,
                     end,
                     interval,
-                    "kis-ticks",
+                    source,
                     "unknown",
                     settings.dataset().startsWith("replay-"),
                     List.copyOf(result));
@@ -174,7 +184,7 @@ public class MarketService {
         for (var n : members) {
             high = high.max(new BigDecimal(price(n, "high")));
             low = low.min(new BigDecimal(price(n, "low")));
-            volume = Math.addExact(volume, positiveLong(n, "volume"));
+            volume = Math.addExact(volume, volume(n));
             revisions
                     .append(instant(n, "start"))
                     .append(':')
@@ -199,7 +209,7 @@ public class MarketService {
                 volume,
                 revision,
                 members.size(),
-                "kis-ticks",
+                text(members.getFirst(), "source"),
                 "provisional",
                 "unknown");
     }
@@ -233,6 +243,17 @@ public class MarketService {
             throw MarketFailure.unavailable();
         }
         return n.path(field).asLong();
+    }
+
+    private static long volume(JsonNode n) {
+        // 제공자가 반환한 무거래 분봉의 0 거래량은 체결 기반 봉과 구분한다.
+        if (text(n, "source").equals("kis-rest-minute")
+                && n.path("volume").isIntegralNumber()
+                && n.path("volume").canConvertToLong()
+                && n.path("volume").asLong() == 0) {
+            return 0;
+        }
+        return positiveLong(n, "volume");
     }
 
     private static Instant instant(JsonNode n, String field) {

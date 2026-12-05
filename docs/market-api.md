@@ -77,3 +77,35 @@ DATA 수집·가공 Worker가 해당 종목을 저장하도록 실행한다. 미
 모바일 종목 상세는 별도 터미널에서 `cd ..\imhear-frontend`, `npm run dev` 후
 `http://127.0.0.1:5173/stocks/005930`에서 확인한다. 기본 Vite 프록시는 Spring의 8080 포트를 사용한다.
 문서 확인용 실행으로 돌아가려면 서버를 종료한 뒤 `MARKET_PIPELINE_ENABLED=false`로 실행한다.
+
+## 실제 KIS REST 데이터로 로컬 실행
+
+tick 데이터가 없는 종목·범위에 실제 조회 데이터를 제공하는 선택적 경로다.
+먼저 DATA의 [REST Worker 실행 안내](../../imhear-market-data/docs/rest-market-snapshot.md)에 따라
+MySQL·Redis를 실행하고 REST 테이블에 데이터를 저장한다. backend 폴더에서는:
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot'
+.\mvnw.cmd -B -ntp verify
+.\tools\start-pipeline-local.ps1
+```
+
+스크립트는 로컬 Compose 계정으로만 연결하고 `live-paper`, replay 비허용,
+REST 폴백을 설정한다. 실행 전후 터미널 환경 변수를 복원하며 운영 자격 증명을 읽지 않는다.
+기존 8080 서버를 종료한 후 실행한다. 프런트엔드는 별도 터미널에서 `npm run dev`로 실행한다.
+
+REST 폴백의 계약 확장:
+
+- 현재가 `source=kis-rest-price`, `asOf=null`, `status=unverified`, `sample=false`.
+  정확한 체결 시각이 없어 신선도를 판정하지 않는다. `receivedAt`을 체결 시각으로 대체하지 않는다.
+- 새 `chartAsOf`는 차트 조회 범위의 기준이다. tick 응답에서는 기존 `asOf`와 같고,
+  REST에서는 최근 분봉 시작 시각 또는 null이다. 현재가의 체결 시각을 뜻하지 않는다.
+- 분봉 `source=kis-rest-minute`은 제공자가 반환한 0 거래량을 허용한다.
+  누락 봉을 생성하지 않고 tick 봉과 합치지 않는다. tick 행이 있으면 해당 행을 우선하며,
+  지연됐다는 이유만으로 REST로 전환하지 않는다.
+- 기존 v1 tick 응답의 값은 유지된다. source·status 허용값과 asOf null 허용이 확장되므로
+  frontend #16의 검증기·표시·낭독 변경을 함께 적용해야 한다.
+
+Swagger 종목 코드 `005930`, `000660`으로 확인한다. 2026-12-05 확인된 분봉 예제 범위는
+`2026-12-04T00:00:00Z`~`2026-12-04T07:00:00Z`, 간격 1분이다.
+이 예제 시각은 이후에도 최신 범위를 보장하지 않는다. 실제 응답 `chartAsOf`를 참고한다.
