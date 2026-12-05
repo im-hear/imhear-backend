@@ -6,8 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 public class ImhearBackendApplication {
 
-	public static void main(String[] args) {
-		SpringApplication.run(ImhearBackendApplication.class, args);
-	}
-
+    public static void main(String[] args) {
+        SpringApplication.run(ImhearBackendApplication.class, args);
+    }
 }

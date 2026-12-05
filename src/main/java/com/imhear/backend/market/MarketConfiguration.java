@@ -13,12 +13,24 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(MarketSettings.class)
 class MarketConfiguration {
-    @Bean @ConditionalOnMissingBean Clock marketClock() { return Clock.systemUTC(); }
-    @Bean @ConditionalOnProperty(name = "market.pipeline.enabled", havingValue = "false", matchIfMissing = true)
+    @Bean
+    @ConditionalOnMissingBean
+    Clock marketClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "market.pipeline.enabled", havingValue = "false", matchIfMissing = true)
     PipelineStore disconnectedPipeline() {
         return new PipelineStore() {
-            public Optional<String> cachedQuote(String dataset, String symbol) { return Optional.empty(); }
-            public Optional<String> persistedQuote(String dataset, String symbol) { throw MarketFailure.unavailable(); }
+            public Optional<String> cachedQuote(String dataset, String symbol) {
+                return Optional.empty();
+            }
+
+            public Optional<String> persistedQuote(String dataset, String symbol) {
+                throw MarketFailure.unavailable();
+            }
+
             public List<String> minuteBars(String dataset, String symbol, Instant start, Instant end) {
                 throw MarketFailure.unavailable();
             }

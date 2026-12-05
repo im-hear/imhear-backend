@@ -2,6 +2,10 @@
 
 ## 구조와 구현 방식
 
+- Java와 pom.xml은 Spotless로 정리한다. Java는 4칸 들여쓰기의 Palantir 스타일이며
+  `./mvnw spotless:apply`로 적용하고 `./mvnw spotless:check`로 확인한다. `verify`에도 서식 검사가 포함된다.
+- 한 줄에 여러 문장을 붙이지 않고, 조건 분기에는 중괄호를 쓴다. 주석은 처리 이유·경계·실패 정책만 짧게 남긴다.
+
 - Java·Spring Boot·Maven 버전과 의존성은 pom.xml·Wrapper·CI를 기준으로 한다. 문서에 적힌 미래 스택을 설치된 기능으로 간주하지 않는다.
 - com.imhear.backend 아래를 market/user/trading/notification 등 실제 도메인별로 나눈다.
   도메인 안에서 Controller → Application Service → Domain/Repository의 책임을 구분한다. 빈 계층을 미리 만들지 않는다.
