@@ -1,7 +1,8 @@
 # imhear-backend
 
-Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 초기 개발 환경입니다.
-빈 애플리케이션과 Actuator 기본 health만 제공하며 제품 API·DB·외부 서비스는 연결하지 않습니다.
+Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 백엔드입니다.
+파이프라인의 현재가·분봉 조회 API, Swagger UI와 Actuator health를 제공합니다.
+기본 실행은 저장소 연결을 끈 상태이며 시세 API가 503을 반환합니다. [시세 API·실행 계약](docs/market-api.md)을 확인하세요.
 
 ## 준비
 
@@ -39,9 +40,35 @@ chmod +x mvnw
 
 - 기본 포트: 8080
 - 기동 확인: http://127.0.0.1:8080/actuator/health
-- `verify`는 컨텍스트 기동 검사와 실행 JAR 패키징을 수행합니다.
+- Swagger: http://127.0.0.1:8080/swagger-ui/index.html
+- OpenAPI JSON: http://127.0.0.1:8080/v3/api-docs
+- `verify`는 Java·POM 포맷 검사, API·Swagger·컨텍스트 테스트와 실행 JAR 패키징을 수행합니다.
 - 기본 프로필: `local`. 실제 자격 증명 없이 실행합니다.
 - `.env.example`은 템플릿입니다. Spring Boot는 `.env`를 자동으로 읽지 않으므로 로컬 실행 시 셸 환경 변수로 설정합니다.
+
+Swagger의 `Try it out` → `Execute`로 요청할 수 있습니다. 기본 실행은 DB 없이 문서를 확인하는 용도라
+정상 형식의 시세 요청도 `503 MARKET_UNAVAILABLE`을 반환합니다. 데이터가 있는 조회는
+[로컬 파이프라인 연결 절차](docs/market-api.md#로컬-통합-검증)를 따릅니다.
+실제 KIS 조회 결과를 보려면 [REST 데이터 연결 절차](docs/market-api.md#실제-kis-rest-데이터로-로컬-실행)를 따릅니다.
+문서는 `local` 프로필에서 기본 활성화하며, 다른 프로필에서는 `API_DOCS_ENABLED=true`일 때만 활성화합니다.
+
+## 코드 포맷과 주석
+
+IntelliJ IDEA 2024.3에서 프로젝트 SDK·Maven Importer·Runner는 JDK 21로 설정합니다.
+Maven 재가져오기 로그에 `ArtifactHandlerManager` / `Unable to create injector`가 나오면
+Settings → Build Tools → Maven → Maven home path를 `Bundled (Maven 3)`로 바꾸고
+`Reload All Maven Projects`를 실행합니다. 이 PC에서는 내장 Maven 3.9.9로 동기화한 뒤
+IntelliJ 빌드 성공을 확인했습니다. CLI·CI의 Maven Wrapper 설정은 그대로 사용합니다.
+
+Java는 4칸 들여쓰기와 Palantir 포맷을 사용합니다. 저장소 루트에서 자동 정리합니다.
+
+```powershell
+.\mvnw.cmd spotless:apply
+.\mvnw.cmd -B -ntp verify
+```
+
+주석은 캐시 폴백, 원천 시각 보존, 결측 분봉 처리처럼 구현 이유를 짧게 설명합니다.
+메서드 내용을 그대로 반복하는 주석은 추가하지 않습니다.
 
 ## Docker
 
@@ -51,7 +78,8 @@ docker compose down
 ```
 
 Compose는 로컬 `.env`의 선택적 포트/프로필 설정을 읽습니다.
-CI는 Java 21 Maven 검증과 이미지 빌드를 수행합니다. 운영 배포·DB·Redis·Kafka 연동은 후속 이슈입니다.
+CI는 Java 21 Maven 검증과 이미지 빌드를 수행합니다. MySQL·Redis 시세 조회 연결은 선택적으로 켤 수 있으며,
+운영 배포와 Kafka 직접 소비는 이 앱의 현재 구현 범위에 포함되지 않습니다.
 
 ## 협업
 
