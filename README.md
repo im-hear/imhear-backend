@@ -54,6 +54,12 @@ Swagger의 `Try it out` → `Execute`로 요청할 수 있습니다. 기본 실�
 
 ## 코드 포맷과 주석
 
+IntelliJ IDEA 2024.3에서 프로젝트 SDK·Maven Importer·Runner는 JDK 21로 설정합니다.
+Maven 재가져오기 로그에 `ArtifactHandlerManager` / `Unable to create injector`가 나오면
+Settings → Build Tools → Maven → Maven home path를 `Bundled (Maven 3)`로 바꾸고
+`Reload All Maven Projects`를 실행합니다. 이 PC에서는 내장 Maven 3.9.9로 동기화한 뒤
+IntelliJ 빌드 성공을 확인했습니다. CLI·CI의 Maven Wrapper 설정은 그대로 사용합니다.
+
 Java는 4칸 들여쓰기와 Palantir 포맷을 사용합니다. 저장소 루트에서 자동 정리합니다.
 
 ```powershell
