@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,7 +14,7 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(MarketSettings.class)
 class MarketConfiguration {
     @Bean @ConditionalOnMissingBean Clock marketClock() { return Clock.systemUTC(); }
-    @Bean @ConditionalOnMissingBean(PipelineStore.class)
+    @Bean @ConditionalOnProperty(name = "market.pipeline.enabled", havingValue = "false", matchIfMissing = true)
     PipelineStore disconnectedPipeline() {
         return new PipelineStore() {
             public Optional<String> cachedQuote(String dataset, String symbol) { return Optional.empty(); }

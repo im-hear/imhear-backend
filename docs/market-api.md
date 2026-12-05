@@ -22,3 +22,19 @@ DATA의 `processing_latest` / `processing_bars` 및 Redis hash payload를 소비
 ## 범위
 
 이번 기능은 공개 시장 시세 조회다. 원천 이용 범위·공개 배포 정책은 출시 전 확인한다. 계좌 접근/인증·주문·뉴스·과거 일봉 병합은 후속이다. frontend의 다른 페이지가 예시인 상태와 종목 상세의 연결 상태를 명확히 구분한다.
+
+## 실행과 연결
+
+기존 market-data의 compose.pipeline.yaml로 MySQL·Redis를 기동하고 DATA의 마이그레이션/수집/가공 Worker를 실행한다. 서버는 스키마를 생성/수정하지 않는다. DB 계정에는 processing_latest, processing_bars의 SELECT만 부여하는 것을 배포 기준으로 한다.
+
+Spring 실행 환경에 MARKET_PIPELINE_ENABLED=true, MARKET_DATASET=live-paper와 MARKET_DB_URL/USER/PASSWORD, MARKET_REDIS_HOST/PORT/USER/PASSWORD/DATABASE를 주입한다. 로컬 포트는 MySQL 13306·Redis 16379. DB URL은 connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=2000&socketTimeout=3000 옵션을 사용한다. UTC 세션을 고정해 DATETIME 분 경계를 운영체제 시간대와 분리한다.
+
+Spring은 .env를 자동 로드하지 않는다. 터미널 환경에 설정한 뒤 Java 21에서 `./mvnw.cmd spring-boot:run`으로 기동한다. Compose는 로컬 .env를 읽고 컨테이너에서 호스트 저장소로 연결할 기본 호스트는 host.docker.internal이다. 컨테이너 내 127.0.0.1은 MySQL/Redis 호스트가 아니다. DB/KIS 키를 VITE_* 또는 브라우저에 주입하지 않는다.
+
+Hikari 연결 대기 3초·최대 4개·readOnly, JDBC 쿼리 3초, Redis 연결/명령 2초로 제한한다. KIS 자격 증명은 이 API에 필요하지 않다. replay는 명시적인 MARKET_DATASET=replay-... 및 MARKET_ALLOW_REPLAY=true일 때만 허용하고 응답은 항상 sample이다.
+
+## 로컬 통합 검증
+
+서로 인접한 backend/market-data checkout을 사용한다. DATA 의존성이 설치된 Python으로 backend의 `tools/seed-pipeline-check.py`를 실행한다. 이 도구는 기존 DATA의 Tick/process_tick/cache 코드를 사용해 replay-api-integration namespace만 추가하고 000660의 해당 replay 캐시만 삭제해 DB 폴백을 재현한다. 실제 KIS 호출·live 데이터 삭제는 하지 않는다. 기본 비밀번호는 compose.pipeline.yaml의 공개 로컬 전용 값이며 다른 환경은 MYSQL_*로 주입한다.
+
+그 뒤 PIPELINE_INTEGRATION=true 환경에서 `./mvnw.cmd -Dtest=PipelineIntegrationTests test`를 실행한다. 기본 unit/HTTP 검사는 외부 인프라 없이 동작하고 이 테스트는 기본 skip한다. 실제 KIS 장중 수집 검증과 구분한다.

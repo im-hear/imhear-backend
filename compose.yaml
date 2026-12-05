@@ -4,6 +4,18 @@ services:
     environment:
       SERVER_PORT: 8080
       SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:-local}"
+      MARKET_PIPELINE_ENABLED: "${MARKET_PIPELINE_ENABLED:-false}"
+      MARKET_DATASET: "${MARKET_DATASET:-live-paper}"
+      MARKET_ALLOW_REPLAY: "${MARKET_ALLOW_REPLAY:-false}"
+      QUOTE_MAX_AGE_SECONDS: "${QUOTE_MAX_AGE_SECONDS:-30}"
+      MARKET_DB_URL: "${MARKET_DB_URL:-jdbc:mysql://host.docker.internal:13306/market_data?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=2000&socketTimeout=3000}"
+      MARKET_DB_USER: "${MARKET_DB_USER:-}"
+      MARKET_DB_PASSWORD: "${MARKET_DB_PASSWORD:-}"
+      MARKET_REDIS_HOST: "${MARKET_REDIS_HOST:-host.docker.internal}"
+      MARKET_REDIS_PORT: "${MARKET_REDIS_PORT:-16379}"
+      MARKET_REDIS_USER: "${MARKET_REDIS_USER:-}"
+      MARKET_REDIS_PASSWORD: "${MARKET_REDIS_PASSWORD:-}"
+      MARKET_REDIS_DATABASE: "${MARKET_REDIS_DATABASE:-0}"
     ports:
       - "127.0.0.1:${SERVER_PORT:-8080}:8080"
     init: true

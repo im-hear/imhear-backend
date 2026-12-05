@@ -1,7 +1,8 @@
 # imhear-backend
 
 Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 초기 개발 환경입니다.
-빈 애플리케이션과 Actuator 기본 health만 제공하며 제품 API·DB·외부 서비스는 연결하지 않습니다.
+파이프라인의 현재가·분봉을 읽는 API와 Actuator health를 제공합니다.
+기본 실행은 저장소 연결을 끈 상태이며 시세 API가 503을 반환합니다. [시세 API·실행 계약](docs/market-api.md)을 확인하세요.
 
 ## 준비
 
