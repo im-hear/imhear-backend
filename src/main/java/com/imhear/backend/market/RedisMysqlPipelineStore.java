@@ -49,8 +49,12 @@ final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseable {
         jdbc.setMaxRows(10081);
         var configuration = new RedisStandaloneConfiguration(redisHost, redisPort);
         configuration.setDatabase(redisDatabase);
-        if (!redisUser.isBlank()) configuration.setUsername(redisUser);
-        if (!redisPassword.isBlank()) configuration.setPassword(redisPassword);
+        if (!redisUser.isBlank()) {
+            configuration.setUsername(redisUser);
+        }
+        if (!redisPassword.isBlank()) {
+            configuration.setPassword(redisPassword);
+        }
         var client = LettuceClientConfiguration.builder()
                 .commandTimeout(Duration.ofSeconds(2))
                 .shutdownTimeout(Duration.ofMillis(100))

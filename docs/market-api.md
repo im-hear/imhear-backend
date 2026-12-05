@@ -5,6 +5,11 @@ DATA의 `processing_latest` / `processing_bars` 및 Redis hash payload를 소비
 
 ## HTTP 계약
 
+로컬 Swagger UI는 `http://127.0.0.1:8080/swagger-ui/index.html`, OpenAPI는 `/v3/api-docs`다.
+현재가·분봉 파라미터 예제와 400/404/503 응답을 제공한다. Spring Boot 4.0 호환 계열인
+springdoc 3.0.3을 사용한다([공식 호환표](https://springdoc.org/#what-is-the-compatibility-matrix-of-springdoc-openapi-with-spring-boot)).
+`local` 프로필에서만 기본 활성화하고, `API_DOCS_ENABLED`로 명시적으로 변경할 수 있다.
+
 - `GET /api/v1/quotes/{symbol}`: 6자리 종목 코드. `schemaVersion=1`, 서버 설정 dataset, symbol, price(양의 정수 원화 문자열), currency=KRW, 원천 eventTime인 asOf, receivedAt, eventId, source=kis-ticks, status, sample, coverage=unknown, maxAgeSeconds, policyVersion=provisional-v1, previousClose=null.
 - status는 fresh/stale/future/sample. 기본 30초는 DATA의 임시 표시 정책을 맞춘 설정값이며 장 운영 상태·주문 허가가 아니다. 휴장·장외를 임의로 추론하지 않는다. 이전 종가·등락은 원천 계약이 없어 생성하지 않는다.
 - `GET /api/v1/bars/{symbol}?start=2026-12-03T00:00:00Z&end=2026-12-03T01:00:00Z&intervalMinutes=5`: offset 포함 시각, [start,end), 최대 7일, 1/5/15/30/60분. 양 끝은 UTC 간격 경계에 맞춘다.
@@ -38,3 +43,37 @@ Hikari 연결 대기 3초·최대 4개·readOnly, JDBC 쿼리 3초, Redis 연결
 서로 인접한 backend/market-data checkout을 사용한다. DATA 의존성이 설치된 Python으로 backend의 `tools/seed-pipeline-check.py`를 실행한다. 이 도구는 기존 DATA의 Tick/process_tick/cache 코드를 사용해 replay-api-integration namespace만 추가하고 000660의 해당 replay 캐시만 삭제해 DB 폴백을 재현한다. 실제 KIS 호출·live 데이터 삭제는 하지 않는다. 기본 비밀번호는 compose.pipeline.yaml의 공개 로컬 전용 값이며 다른 환경은 MYSQL_*로 주입한다.
 
 그 뒤 PIPELINE_INTEGRATION=true 환경에서 `./mvnw.cmd -Dtest=PipelineIntegrationTests test`를 실행한다. 기본 unit/HTTP 검사는 외부 인프라 없이 동작하고 이 테스트는 기본 skip한다. 실제 KIS 장중 수집 검증과 구분한다.
+
+다음은 backend 폴더에서 실행하는 Windows PowerShell 예다. Docker Desktop이 정상 실행 중이어야 하며,
+인접한 market-data checkout의 `.venv`에 DATA 의존성이 설치되어 있어야 한다.
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot'
+docker compose -f ..\imhear-market-data\compose.pipeline.yaml up -d --wait mysql redis
+..\imhear-market-data\.venv\Scripts\python.exe tools\seed-pipeline-check.py
+$env:PIPELINE_INTEGRATION = 'true'
+.\mvnw.cmd -B -ntp '-Dtest=PipelineIntegrationTests' test
+Remove-Item Env:PIPELINE_INTEGRATION
+```
+
+위 명령이 모두 성공하면 같은 터미널에서 replay 데이터에 연결해 서버를 실행한다.
+아래 비밀번호는 DATA의 로컬 Compose 전용 기본값이다.
+
+```powershell
+$env:MARKET_PIPELINE_ENABLED = 'true'
+$env:MARKET_DATASET = 'replay-api-integration'
+$env:MARKET_ALLOW_REPLAY = 'true'
+$env:MARKET_DB_USER = 'market_data'
+$env:MARKET_DB_PASSWORD = 'local-development-only'
+.\mvnw.cmd spring-boot:run
+```
+
+Swagger에서 현재가는 `005930`(캐시), `000660`(DB 폴백)을 입력한다.
+두 종목의 예제 현재가는 `120`이며 `status=sample`이다. 분봉은
+`start=2026-12-03T00:00:00Z`, `end=2026-12-03T00:05:00Z`, `intervalMinutes=5`로 확인한다.
+실제 시세를 확인할 때는 `MARKET_DATASET=live-paper`, `MARKET_ALLOW_REPLAY=false`로 바꾸고
+DATA 수집·가공 Worker가 해당 종목을 저장하도록 실행한다. 미수집 종목은 404가 정상이다.
+
+모바일 종목 상세는 별도 터미널에서 `cd ..\imhear-frontend`, `npm run dev` 후
+`http://127.0.0.1:5173/stocks/005930`에서 확인한다. 기본 Vite 프록시는 Spring의 8080 포트를 사용한다.
+문서 확인용 실행으로 돌아가려면 서버를 종료한 뒤 `MARKET_PIPELINE_ENABLED=false`로 실행한다.

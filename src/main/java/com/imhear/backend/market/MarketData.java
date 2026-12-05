@@ -6,6 +6,8 @@ import java.util.List;
 public final class MarketData {
     private MarketData() {}
 
+    public record ApiError(String code, String message) {}
+
     public record Quote(
             int schemaVersion,
             String dataset,

@@ -14,7 +14,9 @@ class MarketCachePolicy extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         if (request.getRequestURI().startsWith("/api/v1/quotes/")
-                || request.getRequestURI().startsWith("/api/v1/bars/")) response.setHeader("Cache-Control", "no-store");
+                || request.getRequestURI().startsWith("/api/v1/bars/")) {
+            response.setHeader("Cache-Control", "no-store");
+        }
         chain.doFilter(request, response);
     }
 }
