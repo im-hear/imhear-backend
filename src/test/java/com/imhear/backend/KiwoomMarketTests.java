@@ -123,4 +123,35 @@ class KiwoomMarketTests {
         mvc.perform(get("/api/v1/bars/005930").param("start", start.toString()).param("end", end.toString()))
                 .andExpect(status().isServiceUnavailable());
     }
+
+    @Test
+    void microsecondsAndOffsetAreNormalizedWithoutLosingOrderingPrecision() throws Exception {
+        String tick = fixture("kiwoom-tick").replace("2026-12-07T00:00:01Z", "2026-12-07T09:00:01.123456+09:00");
+        when(store.persistedQuote(DATASET, "005930")).thenReturn(Optional.of(tick));
+        mvc.perform(get("/api/v1/quotes/005930/snapshot"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("orderKey").value("202612070000011234560000000000000103"));
+    }
+
+    @Test
+    void invalidCumulativeVolumeCannotProduceAnOrderingKey() throws Exception {
+        String tick = fixture("kiwoom-tick");
+        for (String invalid : List.of("null", "-1", "1.5", "1000000000000001", "\"103\"")) {
+            when(store.persistedQuote(DATASET, "005930"))
+                    .thenReturn(
+                            Optional.of(tick.replace("\"cumulativeVolume\": 103", "\"cumulativeVolume\": " + invalid)));
+            mvc.perform(get("/api/v1/quotes/005930/snapshot")).andExpect(status().isServiceUnavailable());
+        }
+    }
+
+    @Test
+    void snapshotDoesNotLeakDatabaseErrorDetails() throws Exception {
+        when(store.persistedQuote(DATASET, "005930"))
+                .thenThrow(new IllegalStateException("private-db-host: SELECT payload FROM processing_latest"));
+        mvc.perform(get("/api/v1/quotes/005930/snapshot"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("code").value("MARKET_UNAVAILABLE"))
+                .andExpect(content()
+                        .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("private-db-host"))));
+    }
 }

@@ -1,5 +1,6 @@
 package com.imhear.backend.market;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
 
@@ -25,8 +26,16 @@ public final class MarketData {
             String policyVersion,
             String previousClose,
             Instant chartAsOf,
-            String sourceEventId,
-            String orderKey) {}
+            @Schema(
+                            description = "원천 Tick ID. 기존 eventId와 같으며 quote.updated envelope ID와 다릅니다. REST는 null.",
+                            nullable = true)
+                    String sourceEventId,
+            @Schema(
+                            description =
+                                    "같은 dataset/symbol에서 문자열로 비교하는 UTC 마이크로초 시각+누적량 36자리. REST 및 누적량 없는 기존 KIS는 null.",
+                            nullable = true,
+                            example = "202612070000010000000000000000000103")
+                    String orderKey) {}
 
     public record Bar(
             Instant start,
