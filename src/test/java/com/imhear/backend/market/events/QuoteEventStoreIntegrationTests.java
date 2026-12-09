@@ -160,6 +160,58 @@ class QuoteEventStoreIntegrationTests {
         assertTrue(store.latest(QuoteEventDecoderTests.DATASET, "005930").isEmpty());
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "market.benchmark", matches = "true")
+    void measureNewEventPersistence() throws Exception {
+        long[] samples = new long[100];
+        long started = 0;
+        for (int i = 0; i < 120; i++) {
+            String source = String.format(java.util.Locale.ROOT, "%064x", i + 1);
+            String order = "20261207000001000000" + String.format(java.util.Locale.ROOT, "%016d", i + 1);
+            var input = record(changed(source, order, "70000"));
+            if (i == 20) {
+                started = System.nanoTime();
+            }
+            long before = System.nanoTime();
+            assertEquals(ProcessingResult.APPLIED, processor.process(input));
+            if (i >= 20) {
+                samples[i - 20] = System.nanoTime() - before;
+            }
+        }
+        double elapsed = (System.nanoTime() - started) / 1e9;
+        java.util.Arrays.sort(samples);
+        System.out.printf(
+                "BENCH quote-event-mysql n=100 p50=%.3fms p95=%.3fms throughput=%.2f/s errors=0%n",
+                samples[50] / 1e6, samples[95] / 1e6, 100 / elapsed);
+        try (var db = DriverManager.getConnection(ROOT + schema, "root", "local-root-only");
+                var sql = db.createStatement();
+                var rs = sql.executeQuery(
+                        "EXPLAIN SELECT payload FROM be_quote_latest WHERE dataset='replay-kiwoom-quote-example' AND symbol='005930'")) {
+            assertTrue(rs.next());
+            assertEquals("PRIMARY", rs.getString("key"));
+            assertEquals("const", rs.getString("type"));
+        }
+    }
+
+    @Test
+    void quarantinedOrderCollisionReservesItsIdentityAcrossRestart() throws Exception {
+        processor.process(record(QuoteEventDecoderTests.example()));
+        String conflict = changed("c".repeat(64), "202612070000010000000000000000000103", "80000");
+        assertEquals(ProcessingResult.QUARANTINED, processor.process(record(conflict)));
+        store.close();
+        store = open();
+        processor = new QuoteEventProcessor(new QuoteEventDecoder(QuoteEventDecoderTests.DATASET), store);
+        String altered = changed("c".repeat(64), "202612070000010000000000000000000104", "80000");
+        assertEquals(ProcessingResult.QUARANTINED, processor.process(record(altered)));
+        assertEquals(ProcessingResult.QUARANTINED, processor.process(record(conflict)));
+        assertEquals(
+                "70000",
+                store.latest(QuoteEventDecoderTests.DATASET, "005930")
+                        .orElseThrow()
+                        .price());
+        assertEquals(1, store.pendingChanges(10).size());
+    }
+
     long count(String table) throws Exception {
         try (var db = DriverManager.getConnection(ROOT + schema, "root", "local-root-only");
                 var st = db.createStatement();

@@ -58,11 +58,15 @@ public final class QuoteEventStore implements AutoCloseable {
                     quote.dataset(),
                     quote.symbol());
             var seen = jdbc.query(
-                    "SELECT fingerprint FROM be_quote_seen WHERE event_id=?",
-                    (rs, index) -> rs.getString(1),
+                    "SELECT fingerprint,outcome FROM be_quote_seen WHERE event_id=?",
+                    (rs, index) -> new Seen(rs.getString(1), rs.getString(2)),
                     quote.eventId());
             if (!seen.isEmpty()) {
-                if (seen.getFirst().equals(event.fingerprint())) {
+                if (seen.getFirst().fingerprint().equals(event.fingerprint())) {
+                    if (seen.getFirst().outcome().equals(ProcessingResult.QUARANTINED.name())) {
+                        quarantineInside(record, "ORDER_KEY_COLLISION");
+                        return ProcessingResult.QUARANTINED;
+                    }
                     return ProcessingResult.DUPLICATE;
                 }
                 quarantineInside(record, "EVENT_ID_COLLISION");
@@ -73,6 +77,8 @@ public final class QuoteEventStore implements AutoCloseable {
             if (compared == 0) {
                 if (!quote.sourceEventId().equals(latest.get("source_event_id"))
                         || !event.canonical().equals(latest.get("payload"))) {
+                    // Reserve even a rejected ID: a modified retry must never become a new quote.
+                    remember(event, ProcessingResult.QUARANTINED);
                     quarantineInside(record, "ORDER_KEY_COLLISION");
                     return ProcessingResult.QUARANTINED;
                 }
@@ -99,6 +105,8 @@ public final class QuoteEventStore implements AutoCloseable {
             return outcome;
         });
     }
+
+    private record Seen(String fingerprint, String outcome) {}
 
     private void remember(DecodedEvent event, ProcessingResult outcome) {
         jdbc.update(

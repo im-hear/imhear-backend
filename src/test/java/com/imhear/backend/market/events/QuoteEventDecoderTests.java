@@ -103,4 +103,15 @@ class QuoteEventDecoderTests {
         String raw = example().replace("\"schemaVersion\": 1", "\"schemaVersion\": 4294967297");
         assertThrows(InvalidQuoteEvent.class, () -> decoder.decode(record(raw)));
     }
+
+    @Test
+    void additionalDecimalsKeepTheirFullPrecisionInCollisionFingerprint() throws Exception {
+        String first = example().replace("\"data\": {", "\"extra\": 1.00000000000000001, \"data\": {");
+        String second = first.replace("1.00000000000000001", "1.00000000000000002");
+        var a = decoder.decode(record(first));
+        var b = decoder.decode(record(second));
+        assertNotEquals(a.fingerprint(), b.fingerprint());
+        assertTrue(a.canonical().contains("1.00000000000000001"));
+        assertTrue(b.canonical().contains("1.00000000000000002"));
+    }
 }
