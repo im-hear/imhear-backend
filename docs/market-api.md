@@ -1,6 +1,6 @@
 # 파이프라인 시세 읽기 API v1
 
-연결 이슈: #5, im-hear/imhear-frontend#16. KIS 원천을 직접 재조회하거나 계좌·주문을 실행하지 않는다.
+연결 이슈: BE #5·#16, im-hear/imhear-market-data#33, im-hear/imhear-frontend#16. 증권사 원천을 직접 재조회하거나 계좌·주문을 실행하지 않는다.
 DATA의 `processing_latest` / `processing_bars` 및 Redis hash payload를 소비한다. 테이블 마이그레이션·쓰기·캐시 복구는 DATA 소유다.
 
 ## HTTP 계약
@@ -10,7 +10,7 @@ DATA의 `processing_latest` / `processing_bars` 및 Redis hash payload를 소비
 springdoc 3.0.3을 사용한다([공식 호환표](https://springdoc.org/#what-is-the-compatibility-matrix-of-springdoc-openapi-with-spring-boot)).
 `local` 프로필에서만 기본 활성화하고, `API_DOCS_ENABLED`로 명시적으로 변경할 수 있다.
 
-- `GET /api/v1/quotes/{symbol}`: 6자리 종목 코드. `schemaVersion=1`, 서버 설정 dataset, symbol, price(양의 정수 원화 문자열), currency=KRW, 원천 eventTime인 asOf, receivedAt, eventId, source=kis-ticks, status, sample, coverage=unknown, maxAgeSeconds, policyVersion=provisional-v1, previousClose=null.
+- `GET /api/v1/quotes/{symbol}`: 6자리 종목 코드. `schemaVersion=1`, 서버 설정 dataset, symbol, price(양의 정수 원화 문자열), currency=KRW, 원천 eventTime인 asOf, receivedAt, eventId, source=kis-ticks 또는 kiwoom-ticks, status, sample, coverage=unknown, maxAgeSeconds, policyVersion=provisional-v1, previousClose=null.
 - status는 fresh/stale/future/sample. 기본 30초는 DATA의 임시 표시 정책을 맞춘 설정값이며 장 운영 상태·주문 허가가 아니다. 휴장·장외를 임의로 추론하지 않는다. 이전 종가·등락은 원천 계약이 없어 생성하지 않는다.
 - `GET /api/v1/bars/{symbol}?start=2026-12-03T00:00:00Z&end=2026-12-03T01:00:00Z&intervalMinutes=5`: offset 포함 시각, [start,end), 최대 7일, 1/5/15/30/60분. 양 끝은 UTC 간격 경계에 맞춘다.
 - 분봉 응답: schemaVersion/dataset/symbol/start/end/intervalMinutes/source/coverage/sample/bars. 각 봉은 start/intervalSeconds, open/high/low/close(원화 문자열), volume(정수), revision(불투명 문자열), observedMinutes, source/status=provisional/coverage=unknown.
@@ -109,3 +109,76 @@ REST 폴백의 계약 확장:
 Swagger 종목 코드 `005930`, `000660`으로 확인한다. 2026-12-05 확인된 분봉 예제 범위는
 `2026-12-04T00:00:00Z`~`2026-12-04T07:00:00Z`, 간격 1분이다.
 이 예제 시각은 이후에도 최신 범위를 보장하지 않는다. 실제 응답 `chartAsOf`를 참고한다.
+
+
+## 키움 조회와 DB 복구 스냅샷 (#16)
+
+`MARKET_DATASET=live-kiwoom-paper` 또는 `live-kiwoom-real`을 설정한다.
+KIS의 `live-paper`/`live-real`과 기존 기본값은 유지한다. `replay-kiwoom-*`는
+`MARKET_ALLOW_REPLAY=true`가 필요하고 `sample=true`로 반환된다.
+키움용 API 키는 BE에 필요하지 않으며 DATA에서만 사용한다.
+
+| 원천 | 현재가 source | 분봉 source |
+| --- | --- | --- |
+| KIS 체결 / REST | kis-ticks / kis-rest-price | kis-ticks / kis-rest-minute |
+| 키움 체결 / REST | kiwoom-ticks / kiwoom-rest-price | kiwoom-ticks / kiwoom-rest-minute |
+
+Tick payload에 source가 없는 것은 DATA v1 계약이며 dataset으로 판별한다.
+명시된 source가 다른 제공자이면 503으로 거부한다. 빈 분봉 목록도 dataset의 체결 출처를 반환한다.
+REST 보완을 사용하려면 `MARKET_REST_FALLBACK_ENABLED=true`와 `market_rest_quotes`/`market_rest_bars` SELECT 권한이 필요하다.
+기존처럼 Tick 데이터가 있으면 우선하며, 서로 다른 원천의 봉을 합산하지 않는다.
+
+### 추가 응답 필드와 호환성
+
+기존 quote 필드는 유지하고 nullable 필드 두 개를 추가한다(`schemaVersion=1`).
+
+| 필드 | 체결 현재가 | REST 현재가 |
+| --- | --- | --- |
+| eventId | 기존 원천 Tick ID 유지 | 기존 REST 스냅샷 ID 유지 |
+| sourceEventId | 원천 Tick ID, eventId와 같음 | null |
+| orderKey | UTC 체결시각 20자리 + 누적량 16자리 문자열 | null |
+| asOf | 실제 체결 시각 | null |
+| receivedAt | DATA 수신 시각 | DATA 조회 수신 시각 |
+| status | fresh/stale/future/sample | unverified |
+
+`orderKey`는 같은 dataset·symbol 안에서 문자열로 비교한다. number로 변환하지 않는다.
+예: `202612070000010000000000000000000103`.
+키움 Tick에는 누적량이 필수이며 1~10^15, 시각은 마이크로초 정밀도다.
+누적량이 없는 기존 KIS payload는 호환을 위해 orderKey=null로 반환한다.
+그 값으로 이벤트 순서를 비교할 수 있다고 가정하지 않는다.
+
+DATA `quote.updated.eventId`는 **파생 이벤트 ID**여서 이 HTTP eventId와 다르다.
+연결 시 `quote.updated.data.sourceEventId`를 HTTP sourceEventId와 비교한다.
+원천 asOf/receivedAt을 요청 시각으로 바꾸지 않으며 REST chartAsOf는 마지막 관측 분의 시각이다.
+키움 REST 분봉의 version은 양의 정수(long 범위)이며 변경 내용에서 유도된 값이다.
+버전이 증가한다고 가정하지 않고 기존 불투명 revision 생성에만 사용한다. REST 거래량 0은 유지한다.
+
+### DB 스냅샷
+
+`GET /api/v1/quotes/005930/snapshot`
+
+일반 현재가와 같은 응답 형식이며 Redis를 전혀 읽지 않고 MySQL을 조회한다.
+`processing_latest` 1회 조회, Tick이 없고 REST 보완이 켜져 있으면 `market_rest_quotes`를 추가 조회한다.
+DB 장애·잘못된 payload는 503이며 캐시로 대체하지 않는다. 없음은 404, 잘못된 종목코드는 400이다.
+기존 `{code,message}` 오류 계약과 `Cache-Control: no-store`를 유지한다.
+
+후속 SSE는 구독 준비 → 이벤트 버퍼링 → DB 스냅샷 조회 → orderKey 비교 순서로 연결한다.
+스냅샷 이후 도착한 이벤트도 비교해야 하므로 이 API만으로 실시간 동기화가 완성되지는 않는다.
+REST만 있는 스냅샷은 표시 보완용이며, orderKey가 있는 기존 화면 상태를 덮는 근거가 아니다.
+
+배포 순서: BE의 추가 필드·새 source 지원 → FE의 키움 source/nullable 순서 필드 대응 및 대상 dataset 전환.
+현재 FE의 KIS 전용 검증은 별도 수정이 필요하다. 이 PR은 Kafka 소비·SSE·FE 연결을 구현하지 않는다.
+
+### 로컬 통합 검증
+
+ImHear/BE와 ImHear/DATA 배치 기준이다. DATA의 로컬 MySQL·Redis를 기동한 후:
+
+```sh
+# API 키 없이 전용 replay 데이터만 생성한다. 기존 live 데이터는 수정하지 않는다.
+PYTHONPATH=../DATA/src ../DATA/.venv/bin/python tools/seed-kiwoom-api-check.py
+PIPELINE_INTEGRATION=true ./mvnw -B -ntp verify
+```
+
+픽스처는 DATA의 process_tick/put_quote를 사용한다. 키움 전용 데이터셋 `replay-kiwoom-be16`에서
+Redis=90, MySQL=120을 만들어 일반 조회와 복구 스냅샷의 차이를 확인한다.
+기존 KIS 통합 테스트용 `replay-api-integration`도 준비한다. 외부 증권사 API는 호출하지 않는다.

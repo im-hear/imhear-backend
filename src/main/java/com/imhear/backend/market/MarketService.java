@@ -6,10 +6,14 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import org.springframework.stereotype.Service;
@@ -18,6 +22,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class MarketService {
+    private static final DateTimeFormatter ORDER_TIME =
+            DateTimeFormatter.ofPattern("uuuuMMddHHmmssSSSSSS", Locale.ROOT).withZone(ZoneOffset.UTC);
     private final PipelineStore store;
     private final MarketSettings settings;
     private final Clock clock;
@@ -53,10 +59,25 @@ public class MarketService {
             if (cached != null) {
                 return cached;
             }
-            throw MarketFailure.unavailable();
+            throw MarketFailure.unavailable(error);
         }
         if (cached != null) {
             return cached;
+        }
+        throw new MarketFailure(404, "QUOTE_NOT_FOUND", "아직 수신한 시세가 없어요.");
+    }
+
+    /** Reconnection snapshots must not fall back to a potentially lagging Redis value. */
+    public MarketData.Quote snapshot(String symbol) {
+        validateSymbol(symbol);
+        Optional<String> raw;
+        try {
+            raw = store.persistedQuote(settings.dataset(), symbol);
+            if (raw.isPresent()) {
+                return decodeQuote(raw.get(), symbol);
+            }
+        } catch (RuntimeException error) {
+            throw MarketFailure.unavailable(error);
         }
         throw new MarketFailure(404, "QUOTE_NOT_FOUND", "아직 수신한 시세가 없어요.");
     }
@@ -74,7 +95,13 @@ public class MarketService {
         if (!eventId.matches("[a-f0-9]{64}")) {
             throw MarketFailure.unavailable();
         }
-        boolean rest = n.path("source").asString("").equals("kis-rest-price");
+        String ticksSource = settings.provider() + "-ticks";
+        String restSource = settings.provider() + "-rest-price";
+        String source = n.has("source") ? text(n, "source") : ticksSource;
+        if (!source.equals(ticksSource) && !source.equals(restSource)) {
+            throw MarketFailure.unavailable();
+        }
+        boolean rest = source.equals(restSource);
         if (rest && (!n.path("eventTime").isNull() || settings.dataset().startsWith("replay-"))) {
             throw MarketFailure.unavailable();
         }
@@ -92,14 +119,16 @@ public class MarketService {
                 asOf,
                 received,
                 eventId,
-                rest ? "kis-rest-price" : "kis-ticks",
+                source,
                 status,
                 "unknown",
                 sample,
                 settings.maxAgeSeconds(),
                 "provisional-v1",
                 null,
-                chartAsOf);
+                chartAsOf,
+                rest ? null : eventId,
+                rest ? null : orderKey(n, asOf));
     }
 
     public MarketData.Bars bars(String symbol, Instant start, Instant end, int interval) {
@@ -119,8 +148,9 @@ public class MarketService {
             // 수집된 분만 집계하고 미수집 구간은 가상의 봉으로 채우지 않는다.
             var groups = new TreeMap<Instant, List<JsonNode>>();
             var seen = new HashSet<Instant>();
-            String source = raw.isEmpty() ? "kis-ticks" : text(document(raw.getFirst()), "source");
-            if (!Set.of("kis-ticks", "kis-rest-minute").contains(source)) {
+            String source = raw.isEmpty() ? settings.provider() + "-ticks" : text(document(raw.getFirst()), "source");
+            if (!Set.of(settings.provider() + "-ticks", settings.provider() + "-rest-minute")
+                    .contains(source)) {
                 throw MarketFailure.unavailable();
             }
             Instant previous = null;
@@ -172,7 +202,7 @@ public class MarketService {
                     settings.dataset().startsWith("replay-"),
                     List.copyOf(result));
         } catch (RuntimeException error) {
-            throw MarketFailure.unavailable();
+            throw MarketFailure.unavailable(error);
         }
     }
 
@@ -247,13 +277,26 @@ public class MarketService {
 
     private static long volume(JsonNode n) {
         // 제공자가 반환한 무거래 분봉의 0 거래량은 체결 기반 봉과 구분한다.
-        if (text(n, "source").equals("kis-rest-minute")
+        if (Set.of("kis-rest-minute", "kiwoom-rest-minute").contains(text(n, "source"))
                 && n.path("volume").isIntegralNumber()
                 && n.path("volume").canConvertToLong()
                 && n.path("volume").asLong() == 0) {
             return 0;
         }
         return positiveLong(n, "volume");
+    }
+
+    private String orderKey(JsonNode n, Instant eventTime) {
+        // Historical KIS snapshots may lack the cumulative volume. Never invent an ordering key.
+        if (!n.has("cumulativeVolume") && settings.provider().equals("kis")) {
+            return null;
+        }
+        long cumulative = positiveLong(n, "cumulativeVolume");
+        int year = eventTime.atOffset(ZoneOffset.UTC).getYear();
+        if (cumulative > 1_000_000_000_000_000L || eventTime.getNano() % 1000 != 0 || year < 1 || year > 9999) {
+            throw MarketFailure.unavailable();
+        }
+        return ORDER_TIME.format(eventTime) + String.format(Locale.ROOT, "%016d", cumulative);
     }
 
     private static Instant instant(JsonNode n, String field) {
