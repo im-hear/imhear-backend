@@ -97,4 +97,10 @@ class QuoteEventDecoderTests {
                 () -> decoder.decode(new EventRecord(
                         "imhear." + DATASET + ".derived.v1", 0, 0, "005930".getBytes(), new byte[] {(byte) 0xff})));
     }
+
+    @Test
+    void oversizedVersionCannotWrapAroundToV1() throws Exception {
+        String raw = example().replace("\"schemaVersion\": 1", "\"schemaVersion\": 4294967297");
+        assertThrows(InvalidQuoteEvent.class, () -> decoder.decode(record(raw)));
+    }
 }
