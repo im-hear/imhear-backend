@@ -14,12 +14,14 @@
 
 ## 실행 순서
 
-- [ ] DATA 생성 픽스처와 MVC 테스트로 잘못된 출처·미구현 스냅샷·누적량 누락 실패 확인.
-- [ ] MarketSettings/MarketService/MarketData/MarketController 확장 및 기존 KIS 테스트 통과.
-- [ ] live 키움 REST·지연·오류·정밀도 경계 테스트 추가 및 통과.
-- [ ] DB/Redis 통합 검증: 격리 replay 데이터로 캐시보다 새 DB를 스냅샷이 반환하는지 확인.
-- [ ] Swagger·환경 예제·API 계약과 성능 측정 결과 문서화, Maven verify 후 커밋.
+- [x] DATA 생성 픽스처와 MVC 테스트로 잘못된 출처·미구현 스냅샷·누적량 누락 실패 확인.
+- [x] MarketSettings/MarketService/MarketData/MarketController 확장 및 기존 KIS 테스트 통과.
+- [x] live 키움 REST·지연·오류·정밀도 경계 테스트 추가 및 통과.
+- [x] DB/Redis 통합 검증: 격리 replay 데이터로 캐시보다 새 DB를 스냅샷이 반환하는지 확인.
+- [x] Swagger·환경 예제·API 계약과 성능 측정 결과 문서화, Maven verify 후 커밋.
 
 ## 성능 검증
 
 기존 KIS 조회/봉 집계의 서비스 처리 시간을 같은 입력으로 전후 비교한다. 외부 I/O를 제외한 한계를 기록한다. 새 snapshot은 DB 1회(REST fallback이면 최대 2회), Redis 0회가 설계 목표다. 실제 DB 환경이 가능하면 실행계획 및 통합 요청 지연도 기록한다. 기존 배포 성능 예산은 없으며 로컬 수치를 운영 보장으로 표현하지 않는다.
+
+검증 기록: [BE #16 구현·검증 기록](../../issue-16-verification.md). 구현 방식은 기존 읽기 어댑터 확장을 유지했고 후속 스트림 로직은 추가하지 않았다.

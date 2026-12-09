@@ -49,6 +49,7 @@ chmod +x mvnw
 Swagger의 `Try it out` → `Execute`로 요청할 수 있습니다. 기본 실행은 DB 없이 문서를 확인하는 용도라
 정상 형식의 시세 요청도 `503 MARKET_UNAVAILABLE`을 반환합니다. 데이터가 있는 조회는
 [로컬 파이프라인 연결 절차](docs/market-api.md#로컬-통합-검증)를 따릅니다.
+키움 DATA 연결과 DB 복구 스냅샷은 [키움 조회 계약](docs/market-api.md#키움-조회와-db-복구-스냅샷-16)을 확인합니다.
 실제 KIS 조회 결과를 보려면 [REST 데이터 연결 절차](docs/market-api.md#실제-kis-rest-데이터로-로컬-실행)를 따릅니다.
 문서는 `local` 프로필에서 기본 활성화하며, 다른 프로필에서는 `API_DOCS_ENABLED=true`일 때만 활성화합니다.
 
