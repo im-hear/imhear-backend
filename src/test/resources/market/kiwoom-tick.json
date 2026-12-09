@@ -1,0 +1,1 @@
+{"schemaVersion": 1, "dataset": "replay-kiwoom-quote-example", "market": "KRX", "symbol": "005930", "eventTime": "2026-12-07T00:00:01Z", "receivedAt": "2026-12-07T00:00:02Z", "price": "70000", "volume": 3, "cumulativeVolume": 103, "rawFields": [], "eventId": "40ae839bef109deb231c29f46e51991ebcd50384ac9128786a1b36d3334d7076"}

@@ -45,6 +45,30 @@ class MarketController {
         return service.quote(symbol);
     }
 
+    @GetMapping("/quotes/{symbol}/snapshot")
+    @Operation(
+            summary = "종목 현재가 DB 스냅샷 조회",
+            description =
+                    "Redis를 사용하지 않고 MySQL 최신가를 조회합니다. 복구 시 orderKey를 비교하며, REST 보완 시세는 sourceEventId/orderKey가 null입니다. DB 장애 시 캐시로 대체하지 않습니다.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "DB 기준 최근 수신 시세"),
+        @ApiResponse(
+                responseCode = "400",
+                description = "잘못된 종목 코드",
+                content = @Content(schema = @Schema(implementation = MarketData.ApiError.class))),
+        @ApiResponse(
+                responseCode = "404",
+                description = "수신한 시세 없음",
+                content = @Content(schema = @Schema(implementation = MarketData.ApiError.class))),
+        @ApiResponse(
+                responseCode = "503",
+                description = "DB 미연결·장애 또는 잘못된 원천 데이터",
+                content = @Content(schema = @Schema(implementation = MarketData.ApiError.class)))
+    })
+    MarketData.Quote snapshot(@Parameter(description = "KRX 종목 코드", example = "005930") @PathVariable String symbol) {
+        return service.snapshot(symbol);
+    }
+
     @GetMapping("/bars/{symbol}")
     @Operation(
             summary = "종목 분봉 조회",

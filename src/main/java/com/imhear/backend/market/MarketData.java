@@ -24,7 +24,9 @@ public final class MarketData {
             long maxAgeSeconds,
             String policyVersion,
             String previousClose,
-            Instant chartAsOf) {}
+            Instant chartAsOf,
+            String sourceEventId,
+            String orderKey) {}
 
     public record Bar(
             Instant start,
