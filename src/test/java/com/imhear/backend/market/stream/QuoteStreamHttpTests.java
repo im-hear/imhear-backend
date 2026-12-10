@@ -177,6 +177,43 @@ class QuoteStreamHttpTests {
     }
 
     @Test
+    void reconnectIgnoresLastEventIdAndStartsWithDatabaseSnapshot() throws Exception {
+        var req = HttpRequest.newBuilder(request("005930").uri())
+                .header("Last-Event-ID", "9".repeat(36))
+                .GET()
+                .build();
+        var response = client.send(req, HttpResponse.BodyHandlers.ofInputStream());
+        try (var reader = new BufferedReader(new InputStreamReader(response.body()))) {
+            String first = frame(reader);
+            assertTrue(first.contains("event: snapshot"));
+            assertTrue(first.contains("id: " + snapshot().orderKey()));
+        }
+    }
+
+    @Test
+    void missingSnapshotAndUnavailableDispatcherReturnSafeProblemDetails() throws Exception {
+        var emptyStore = mock(com.imhear.backend.market.PipelineStore.class);
+        when(emptyStore.persistedQuote(anyString(), anyString())).thenReturn(java.util.Optional.empty());
+        var realMarket = new MarketService(
+                emptyStore,
+                new com.imhear.backend.market.MarketSettings("live-kiwoom-paper", 30, false),
+                java.time.Clock.systemUTC(),
+                tools.jackson.databind.json.JsonMapper.builder().build());
+        when(market.snapshot("005930")).thenAnswer(call -> realMarket.snapshot("005930"));
+        var missing = client.send(request("005930"), HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, missing.statusCode());
+        assertTrue(missing.body().contains("QUOTE_NOT_FOUND"));
+        doThrow(new StreamFailure("STREAM_UNAVAILABLE", new IllegalStateException("private-password")))
+                .when(dispatcher)
+                .requireAvailable();
+        var unavailable = client.send(request("005930"), HttpResponse.BodyHandlers.ofString());
+        assertEquals(503, unavailable.statusCode());
+        assertTrue(unavailable.body().contains("STREAM_UNAVAILABLE"));
+        assertFalse(unavailable.body().contains("private-password"));
+        assertEquals(0, hub.subscriberCount());
+    }
+
+    @Test
     void capacityIsLimitedAndRestoredAfterClose() throws Exception {
         var a = hub.subscribe("005930");
         var b = hub.subscribe("005930");

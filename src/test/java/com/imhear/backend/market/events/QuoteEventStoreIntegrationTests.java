@@ -230,6 +230,32 @@ class QuoteEventStoreIntegrationTests {
         }
     }
 
+    @Test
+    void lateCommitWithSmallerOutboxIdIsStillDispatched() throws Exception {
+        try (var first = DriverManager.getConnection(ROOT + schema, "root", "local-root-only")) {
+            first.setAutoCommit(false);
+            try (var insert = first.prepareStatement(
+                    "INSERT INTO be_quote_delivery_outbox(event_id,dataset,symbol,payload) VALUES (?,?,?,?)")) {
+                insert.setString(1, "a".repeat(64));
+                insert.setString(2, QuoteEventDecoderTests.DATASET);
+                insert.setString(3, "005930");
+                insert.setString(4, QuoteEventDecoderTests.example());
+                insert.executeUpdate();
+            }
+            processor.process(record(QuoteEventDecoderTests.example()));
+            var visible = store.pendingChanges(10);
+            assertEquals(1, visible.size());
+            long newerId = visible.getFirst().id();
+            store.acknowledgeDelivery(newerId);
+            first.commit();
+            var late = store.pendingChanges(10);
+            assertEquals(1, late.size());
+            assertTrue(late.getFirst().id() < newerId);
+            store.acknowledgeDelivery(late.getFirst().id());
+            assertTrue(store.pendingChanges(10).isEmpty());
+        }
+    }
+
     long count(String table) throws Exception {
         try (var db = DriverManager.getConnection(ROOT + schema, "root", "local-root-only");
                 var st = db.createStatement();
