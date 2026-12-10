@@ -1,6 +1,6 @@
 package com.imhear.backend.market;
 
-final class MarketFailure extends RuntimeException {
+public final class MarketFailure extends RuntimeException {
     final int status;
     final String code;
 
@@ -8,6 +8,10 @@ final class MarketFailure extends RuntimeException {
         super(message);
         this.status = status;
         this.code = code;
+    }
+
+    public String code() {
+        return code;
     }
 
     static MarketFailure unavailable() {

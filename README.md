@@ -82,6 +82,7 @@ Compose는 로컬 `.env`의 선택적 포트/프로필 설정을 읽습니다.
 CI는 Java 21 Maven 검증과 이미지 빌드를 수행합니다. MySQL·Redis 시세 조회 연결은 선택적으로 켤 수 있으며,
 운영 배포는 별도 작업입니다. Kafka 현재가 소비는 기본 비활성인 선택 기능이며
 [Consumer 실행·격리·복구 계약](docs/quote-event-consumer.md)을 따릅니다.
+종목별 SSE는 [SSE 계약·FE 예시·단일 gateway 실행](docs/quote-sse.md)을 확인하세요.
 
 ## 협업
 
