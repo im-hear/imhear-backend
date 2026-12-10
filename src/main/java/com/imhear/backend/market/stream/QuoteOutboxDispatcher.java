@@ -63,7 +63,7 @@ public final class QuoteOutboxDispatcher implements AutoCloseable {
                         row.payload().getBytes(StandardCharsets.UTF_8)));
                 if (event.quote() == null) throw new StreamFailure("STREAM_INVALID_OUTBOX");
                 hub.publish(StreamQuote.event(event.quote(), market.maxAgeSeconds(), clock));
-                store.acknowledgeDelivery(row.id());
+                lock.acknowledgeDelivery(row.id());
                 metrics.counter("market.quote.stream.dispatched").increment();
             }
             available = true;

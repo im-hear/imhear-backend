@@ -165,13 +165,6 @@ public final class QuoteEventStore implements AutoCloseable {
                 limit);
     }
 
-    /** Delivery means offered to local subscriptions, never a browser acknowledgement. */
-    public void acknowledgeDelivery(long id) {
-        jdbc.update(
-                "UPDATE be_quote_delivery_outbox SET delivered_at=CURRENT_TIMESTAMP(6) WHERE id=? AND delivered_at IS NULL",
-                id);
-    }
-
     public DispatcherLock acquireDispatcherLock() {
         Connection connection = null;
         try {
@@ -213,6 +206,20 @@ public final class QuoteEventStore implements AutoCloseable {
                 }
             } catch (SQLException error) {
                 throw new IllegalStateException("Dispatcher lock unavailable", error);
+            }
+        }
+
+        /** Fence the acknowledgement on the lock-owning session, including transparent reconnects. */
+        public synchronized void acknowledgeDelivery(long id) {
+            if (closed) throw new IllegalStateException("Dispatcher lock closed");
+            try (var statement = connection.prepareStatement(
+                    "UPDATE be_quote_delivery_outbox SET delivered_at=COALESCE(delivered_at,CURRENT_TIMESTAMP(6)) WHERE id=? AND IS_USED_LOCK(SHA2(CONCAT('imhear-quote-sse:', DATABASE()),256)) = CONNECTION_ID()")) {
+                statement.setQueryTimeout(3);
+                statement.setLong(1, id);
+                if (statement.executeUpdate() != 1)
+                    throw new SQLException("Delivery acknowledgement fenced or missing");
+            } catch (SQLException error) {
+                throw new IllegalStateException("Delivery acknowledgement unavailable", error);
             }
         }
 

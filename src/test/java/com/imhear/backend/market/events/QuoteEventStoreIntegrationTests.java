@@ -219,10 +219,10 @@ class QuoteEventStoreIntegrationTests {
             assertThrows(RuntimeException.class, () -> store.acquireDispatcherLock());
             processor.process(record(QuoteEventDecoderTests.example()));
             var pending = store.pendingChanges(10).getFirst();
-            store.acknowledgeDelivery(pending.id() + 1);
+            assertThrows(RuntimeException.class, () -> lock.acknowledgeDelivery(pending.id() + 1));
             assertEquals(1, store.pendingChanges(10).size());
-            store.acknowledgeDelivery(pending.id());
-            store.acknowledgeDelivery(pending.id());
+            lock.acknowledgeDelivery(pending.id());
+            lock.acknowledgeDelivery(pending.id());
             assertTrue(store.pendingChanges(10).isEmpty());
         }
         try (var reacquired = store.acquireDispatcherLock()) {
@@ -232,7 +232,8 @@ class QuoteEventStoreIntegrationTests {
 
     @Test
     void lateCommitWithSmallerOutboxIdIsStillDispatched() throws Exception {
-        try (var first = DriverManager.getConnection(ROOT + schema, "root", "local-root-only")) {
+        try (var lock = store.acquireDispatcherLock();
+                var first = DriverManager.getConnection(ROOT + schema, "root", "local-root-only")) {
             first.setAutoCommit(false);
             try (var insert = first.prepareStatement(
                     "INSERT INTO be_quote_delivery_outbox(event_id,dataset,symbol,payload) VALUES (?,?,?,?)")) {
@@ -246,13 +247,39 @@ class QuoteEventStoreIntegrationTests {
             var visible = store.pendingChanges(10);
             assertEquals(1, visible.size());
             long newerId = visible.getFirst().id();
-            store.acknowledgeDelivery(newerId);
+            lock.acknowledgeDelivery(newerId);
             first.commit();
             var late = store.pendingChanges(10);
             assertEquals(1, late.size());
             assertTrue(late.getFirst().id() < newerId);
-            store.acknowledgeDelivery(late.getFirst().id());
+            lock.acknowledgeDelivery(late.getFirst().id());
             assertTrue(store.pendingChanges(10).isEmpty());
+        }
+    }
+
+    @Test
+    void lostDispatcherSessionCannotAcknowledgeAfterReplacementAcquiresLock() throws Exception {
+        try (var oldLock = store.acquireDispatcherLock()) {
+            oldLock.verify();
+            processor.process(record(QuoteEventDecoderTests.example()));
+            long id = store.pendingChanges(10).getFirst().id();
+            long owner;
+            try (var db = DriverManager.getConnection(ROOT + schema, "root", "local-root-only");
+                    var query = db.createStatement();
+                    var rows = query.executeQuery(
+                            "SELECT IS_USED_LOCK(SHA2(CONCAT('imhear-quote-sse:', DATABASE()),256))")) {
+                assertTrue(rows.next());
+                owner = rows.getLong(1);
+            }
+            sql("KILL CONNECTION " + owner);
+            try (var replacement = open();
+                    var newLock = replacement.acquireDispatcherLock()) {
+                newLock.verify();
+                assertThrows(RuntimeException.class, () -> oldLock.acknowledgeDelivery(id));
+                assertEquals(1, replacement.pendingChanges(10).size());
+                newLock.acknowledgeDelivery(id);
+                assertTrue(replacement.pendingChanges(10).isEmpty());
+            }
         }
     }
 

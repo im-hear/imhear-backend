@@ -53,15 +53,15 @@ class QuoteOutboxDispatcherTests {
                         assertEquals(1, s.queued());
                         return null;
                     })
-                    .when(store)
+                    .when(lock)
                     .acknowledgeDelivery(3);
             dispatcher.poll();
             assertEquals("70000", s.next(1, TimeUnit.MILLISECONDS).data().price());
-            doNothing().when(store).acknowledgeDelivery(3);
+            doNothing().when(lock).acknowledgeDelivery(3);
             dispatcher.poll();
             assertNull(s.next(1, TimeUnit.MILLISECONDS));
             assertTrue(dispatcher.available());
-            verify(store, times(2)).acknowledgeDelivery(3);
+            verify(lock, times(2)).acknowledgeDelivery(3);
             when(store.pendingChanges(100)).thenThrow(new IllegalStateException("private db details"));
             dispatcher.poll();
             assertFalse(dispatcher.available());
