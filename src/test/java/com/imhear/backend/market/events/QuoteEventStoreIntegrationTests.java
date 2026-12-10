@@ -212,6 +212,24 @@ class QuoteEventStoreIntegrationTests {
         assertEquals(1, store.pendingChanges(10).size());
     }
 
+    @Test
+    void dispatcherLockIsExclusiveAndAcknowledgementUsesExactIds() throws Exception {
+        try (var lock = store.acquireDispatcherLock()) {
+            lock.verify();
+            assertThrows(RuntimeException.class, () -> store.acquireDispatcherLock());
+            processor.process(record(QuoteEventDecoderTests.example()));
+            var pending = store.pendingChanges(10).getFirst();
+            store.acknowledgeDelivery(pending.id() + 1);
+            assertEquals(1, store.pendingChanges(10).size());
+            store.acknowledgeDelivery(pending.id());
+            store.acknowledgeDelivery(pending.id());
+            assertTrue(store.pendingChanges(10).isEmpty());
+        }
+        try (var reacquired = store.acquireDispatcherLock()) {
+            reacquired.verify();
+        }
+    }
+
     long count(String table) throws Exception {
         try (var db = DriverManager.getConnection(ROOT + schema, "root", "local-root-only");
                 var st = db.createStatement();

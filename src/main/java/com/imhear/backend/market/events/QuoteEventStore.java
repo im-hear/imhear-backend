@@ -3,6 +3,8 @@ package com.imhear.backend.market.events;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -161,6 +163,82 @@ public final class QuoteEventStore implements AutoCloseable {
                 (rs, index) -> new PendingChange(
                         rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)),
                 limit);
+    }
+
+    /** Delivery means offered to local subscriptions, never a browser acknowledgement. */
+    public void acknowledgeDelivery(long id) {
+        jdbc.update(
+                "UPDATE be_quote_delivery_outbox SET delivered_at=CURRENT_TIMESTAMP(6) WHERE id=? AND delivered_at IS NULL",
+                id);
+    }
+
+    public DispatcherLock acquireDispatcherLock() {
+        Connection connection = null;
+        try {
+            connection = pool.getConnection();
+            try (var statement = connection.createStatement()) {
+                statement.setQueryTimeout(3);
+                try (var rows = statement.executeQuery(
+                        "SELECT GET_LOCK(SHA2(CONCAT('imhear-quote-sse:', DATABASE()),256),0)")) {
+                    if (!rows.next() || rows.getInt(1) != 1) throw new SQLException("SSE dispatcher already active");
+                }
+            }
+            return new DispatcherLock(connection);
+        } catch (SQLException error) {
+            if (connection != null)
+                try {
+                    connection.close();
+                } catch (SQLException closeError) {
+                    error.addSuppressed(closeError);
+                }
+            throw new IllegalStateException("Cannot acquire SSE dispatcher lock", error);
+        }
+    }
+
+    public static final class DispatcherLock implements AutoCloseable {
+        private final Connection connection;
+        private boolean closed;
+
+        private DispatcherLock(Connection connection) {
+            this.connection = connection;
+        }
+
+        public synchronized void verify() {
+            if (closed) throw new IllegalStateException("Dispatcher lock closed");
+            try (var statement = connection.createStatement()) {
+                statement.setQueryTimeout(3);
+                try (var rows = statement.executeQuery(
+                        "SELECT IS_USED_LOCK(SHA2(CONCAT('imhear-quote-sse:', DATABASE()),256)) = CONNECTION_ID()")) {
+                    if (!rows.next() || rows.getInt(1) != 1) throw new SQLException("Dispatcher lock lost");
+                }
+            } catch (SQLException error) {
+                throw new IllegalStateException("Dispatcher lock unavailable", error);
+            }
+        }
+
+        @Override
+        public synchronized void close() {
+            if (closed) return;
+            closed = true;
+            try {
+                try (var statement = connection.createStatement()) {
+                    statement.setQueryTimeout(3);
+                    statement.execute("SELECT RELEASE_LOCK(SHA2(CONCAT('imhear-quote-sse:', DATABASE()),256))");
+                }
+            } catch (SQLException ignored) {
+                try {
+                    connection.abort(Runnable::run);
+                } catch (SQLException abortError) {
+                    ignored.addSuppressed(abortError);
+                }
+            } finally {
+                try {
+                    connection.close();
+                } catch (SQLException ignored) {
+                    /* pool shutdown also closes it */
+                }
+            }
+        }
     }
 
     private QuoteEvent decode(String dataset, String symbol, String json) {
