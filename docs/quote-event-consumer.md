@@ -138,3 +138,9 @@ PIPELINE_INTEGRATION=true ./mvnw -B -ntp verify
 
 통합 테스트는 로컬 Compose root 테스트 계정으로 고유 `be17_*` schema와 `replay-kiwoom-kafka-*` topic을 생성하고 자신이 만든 자원만 삭제한다.
 기존 #16 통합 픽스처는 `tools/seed-kiwoom-api-check.py`로 준비한다. 실제 키움 접속이나 주문은 하지 않는다.
+
+## 종목 SSE 후속 작업 (#18)
+
+#18 브랜치에서는 delivery_outbox를 단일 gateway가 읽어 종목별 SSE로 전달한다.
+설정·배포 제약·delivered_at 의미는 [SSE 계약](quote-sse.md)을 따른다.
+위 #17 당시의 미구현 설명과 #18 도입 상태를 구분한다.
