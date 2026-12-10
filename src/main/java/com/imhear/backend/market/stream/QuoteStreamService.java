@@ -56,7 +56,9 @@ public final class QuoteStreamService implements AutoCloseable {
     }
 
     public void write(QuoteStreamHub.Session session, OutputStream output) throws IOException {
-        if (!session.startWriting()) return;
+        if (!session.startWriting())
+            throw new StreamFailure(session.failure() == null ? "STREAM_CLOSED" : session.failure());
+        boolean sentFrame = false;
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(settings.lifetimeMillis());
         try {
             while (!session.closed()) {
@@ -76,10 +78,12 @@ public final class QuoteStreamService implements AutoCloseable {
                         output.write("\n\n".getBytes(StandardCharsets.UTF_8));
                     }
                     output.flush();
+                    sentFrame = true;
                 } finally {
                     session.endWrite();
                 }
             }
+            if (!sentFrame && session.failure() != null) throw new StreamFailure(session.failure());
             if (session.failure() != null && !session.failure().equals("STREAM_SLOW_CLIENT")) {
                 session.beginWrite();
                 try {

@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -43,6 +44,12 @@ class QuoteStreamHttpTests {
 
     @MockitoBean
     QuoteOutboxDispatcher dispatcher;
+
+    @MockitoSpyBean
+    QuoteStreamService service;
+
+    @Autowired
+    org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor quoteStreamExecutor;
 
     HttpClient client;
 
@@ -211,6 +218,48 @@ class QuoteStreamHttpTests {
         assertTrue(unavailable.body().contains("STREAM_UNAVAILABLE"));
         assertFalse(unavailable.body().contains("private-password"));
         assertEquals(0, hub.subscriberCount());
+    }
+
+    @Test
+    void closureBeforeWriterStartsReturnsFailureInsteadOfEmptySuccess() throws Exception {
+        doAnswer(call -> {
+                    var session = (QuoteStreamHub.Session) call.callRealMethod();
+                    session.fail("STREAM_OVERFLOW");
+                    return session;
+                })
+                .when(service)
+                .open("005930");
+        var response = client.send(request("005930"), HttpResponse.BodyHandlers.ofString());
+        assertEquals(503, response.statusCode());
+        assertTrue(response.body().contains("STREAM_OVERFLOW"));
+        assertEquals(0, hub.admittedCount());
+    }
+
+    @Test
+    void executorRejectionReturnsCapacityAndReleasesNewSubscription() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (quoteStreamExecutor.getActiveCount() > 0 && System.nanoTime() < deadline) Thread.sleep(10);
+        var entered = new java.util.concurrent.CountDownLatch(2);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            for (int i = 0; i < 2; i++)
+                quoteStreamExecutor.execute(() -> {
+                    entered.countDown();
+                    try {
+                        release.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            assertTrue(entered.await(2, TimeUnit.SECONDS));
+            var response = client.send(request("005930"), HttpResponse.BodyHandlers.ofString());
+            assertEquals(429, response.statusCode());
+            assertTrue(response.body().contains("STREAM_CAPACITY"));
+            assertEquals(0, hub.subscriberCount());
+            assertEquals(0, hub.admittedCount());
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test

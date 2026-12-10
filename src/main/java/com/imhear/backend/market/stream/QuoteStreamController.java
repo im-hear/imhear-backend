@@ -23,6 +23,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RestController
 @Tag(name = "시장 시세")
 public class QuoteStreamController {
+    static final String SESSION_ATTRIBUTE = QuoteStreamController.class.getName() + ".session";
     private final ObjectProvider<QuoteStreamService> services;
 
     public QuoteStreamController(ObjectProvider<QuoteStreamService> services) {
@@ -65,6 +66,7 @@ public class QuoteStreamController {
         var service = services.getIfAvailable();
         if (service == null) throw new StreamFailure("STREAM_DISABLED");
         var session = service.open(symbol);
+        request.setAttribute(SESSION_ATTRIBUTE, session);
         WebAsyncUtils.getAsyncManager(request)
                 .registerCallableInterceptor("quote-stream", new CallableProcessingInterceptor() {
                     @Override
