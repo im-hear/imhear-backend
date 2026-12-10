@@ -61,3 +61,43 @@ SSE 신규 경로라 이전 SSE 수치는 없다. 목표는 유한 큐/worker와
 전체 Kafka/DB/HTTP/브라우저 지연·최대 처리량 수치가 아니다. CPU/heap 부하 프로파일은 미실행.
 socket stall 별도 테스트에서 구독0/admission1을 유지하고 writer 종료 후 admission0으로 회복했다.
 운영 전에 실제 이벤트 유입률, consumer lag, Outbox 잔량, gateway 연결 수, UI asOf 지연을 함께 측정한다.
+
+## 독립 리뷰 후 수정
+
+1. **lock 확인과 ACK 사이의 세션 유실**: 기존 확인 직후 lock 세션을 KILL하고 새 gateway가 lock을
+   획득해도 이전 gateway의 별도 pool ACK가 성공하는 RED를 재현했다. ACK를 lock 소유 세션으로 옮기고
+   UPDATE 안에서도 소유권을 비교한다. 이전 ACK 실패·행 보존·새 gateway ACK 성공을 실제 MySQL로 검증했다.
+2. **첫 프레임 전 종료**: snapshot 조회 후 writer 실행 전 overflow가 나면 빈200이던 RED를 재현했다.
+   아직 전송하지 않았다면 원래 실패 코드의503 ProblemDetail로 응답하고 구독을 정리한다.
+3. **worker 포화**: admission 슬롯 반환과 worker 종료 사이 요청이500이 되던 RED를 재현했다.
+   실행기 거절을429 STREAM_CAPACITY로 매핑하고 신규 세션을 즉시 정리한다.
+
+세 회귀 테스트의 RED: 실패3/3. 수정 후 관련 suite21/21 통과.
+리뷰에서 남긴 운영 프록시의 소켓 해제 시간과 실부하 검증은 운영 전 검증 범위로 유지한다.
+공개/운영 배포 검증 완료로 해석하지 않는다.
+
+## 최종 결과
+
+```sh
+PIPELINE_INTEGRATION=true JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home \
+  ./mvnw -B -ntp -Dmarket.benchmark=true verify
+```
+
+**74개 테스트, 실패0·오류0·건너뜀0, Spotless와 실행 JAR 패키징 성공.**
+최종 실행 로그 `/tmp/be18-final.log` (로컬 임시 파일).
+최종 fanout 반복 p50 0.011ms, p95 0.012~0.014ms. 앞선 측정과 동일하게 네트워크 제외이며
+성능 개선/운영 처리량을 주장하지 않는다.
+
+### 이슈 할 일 대응
+
+- [x] 종목 SSE 엔드포인트와 snapshot/update/error 계약 — QuoteStreamController, quote-sse.md
+- [x] 구독 준비 후 DB snapshot과 버퍼 orderKey 비교 — QuoteStreamHubTests, QuoteStreamSnapshotTests
+- [x] 해당 종목의 새 이벤트만 전달 — Hub 필터링 및 dispatcher 테스트
+- [x] 재연결 최신 상태 복구·중복/역순 방지 — Hub/HTTP Last-Event-ID 테스트
+- [x] heartbeat·종료 정리·버퍼 상한·느린 클라이언트 — HTTP/Service/성능 테스트
+- [x] 인스턴스 소비·전달 구성 문서화 — 단일 gateway, 실제 MySQL lock/fencing 검증
+- [x] 초기화 중 도착·재연결·Redis 지연·구독 해제 — 관련 테스트 및 기존 저장소 통합 회귀
+- [x] FE 예시와 로컬 검증 절차 — quote-sse.md
+
+체크는 구현과 명시된 로컬 검증 범위 기준이다. 실제 FE 화면 연결, 키움 라이브→화면 전체 검증,
+운영 프록시·부하 테스트는 후속 작업이다. push·PR 생성·develop 병합은 수행하지 않았다.

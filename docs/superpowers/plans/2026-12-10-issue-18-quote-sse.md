@@ -34,3 +34,8 @@ Global constraints: #17 커밋 보존, DATA 쓰기 금지, 기본 비활성, 시
 - socket write가 막혔을 때 executor/queue/admission 자원 상한.
 - dispatcher lock 유실·ack 실패·동일 orderKey 충돌과 인스턴스 오배치.
 - 시작 전/후 오류 구분, REST unverified 자료의 잘못된 실시간 전환.
+
+## 완료 기록
+
+2026-12-10 Task1~4 완료. 독립 리뷰 3건을 회귀 테스트 RED→GREEN으로 수정.
+전체 실제 저장소/메시징 및 HTTP·성능 포함74개 통과. 상세: ../../issue-18-verification.md.

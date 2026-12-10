@@ -54,7 +54,7 @@ FE는 재연결 사이에도 마지막 orderKey를 유지하여 같은/과거 �
 | --- | --- | --- |
 | 400 | INVALID_MARKET_QUERY | 종목 코드 수정 |
 | 404 | QUOTE_NOT_FOUND | DATA 수집 확인, 추후 다시 조회 |
-| 429 | STREAM_CAPACITY | 지수 backoff 후 제한 재시도 |
+| 429 | STREAM_CAPACITY | 연결 상한 또는 worker 포화. 지수 backoff 후 제한 재시도 |
 | 503 | STREAM_DISABLED | 실행 설정 확인 |
 | 503 | MARKET_UNAVAILABLE / STREAM_UNAVAILABLE | 저장소/dispatcher 확인 후 재시도 |
 | 503 | STREAM_SNAPSHOT_UNORDERED | tick snapshot을 기다리며 기존 REST API로 표시 |
@@ -96,7 +96,8 @@ DATA MySQL snapshot -----------------------------+
   다중 gateway는 별도 broadcast/복구 설계가 필요하며 이번 지원 범위가 아니다.
 - 200ms fixed delay마다 미완료 Outbox 최대100개를 조회한다. 순서 커서 `id > lastId`는 쓰지 않는다.
   트랜잭션 커밋 순서가 auto-increment ID 순서와 다를 수 있기 때문이다.
-- 각 row를 구독 큐에 전달한 뒤 정확한 id의 delivered_at을 기록한다. 브라우저 수신 완료를 의미하지 않는다.
+- 각 row를 구독 큐에 전달한 뒤 잠금을 소유한 DB 세션에서 정확한 id의 delivered_at을 기록한다.
+  UPDATE 조건에서도 현재 세션의 lock 소유권을 검사하므로 이전 gateway가 잠금 유실 후 행을 완료할 수 없다. 브라우저 수신 완료를 의미하지 않는다.
   구독자가 없는 이벤트도 완료 처리하며 신규 연결은 DB snapshot을 읽는다. ACK 실패 시 재조회/중복이 가능하다.
 - Outbox/seen 보존·정리 정책은 #17과 동일하게 아직 자동화되지 않았다. 장기간 부하 운영 전 보관/정리 기준을 정한다.
 
