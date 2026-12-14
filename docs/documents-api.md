@@ -138,3 +138,5 @@ limit 20, 첫 페이지와 다음 페이지의 p50/p95 및 EXPLAIN ANALYZE/BUFFE
 동시성 1의 서비스+JDBC 측정이며 HTTP 처리량·동시 부하 결과로 해석하지 않습니다.
 공유 CI 머신의 순간 부하로 실패시키지 않고 실제 측정값과 200ms 목표를 보고서에서 비교합니다.
 결과는 `var/document-performance.txt`, 확인한 로컬 결과는 [성능 기록](evidence/documents-api-performance.txt)에 있습니다.
+
+전체 실행 결과와 최종 리뷰 보완 내역은 [검증 기록](evidence/documents-api-validation.md)을 확인하세요.

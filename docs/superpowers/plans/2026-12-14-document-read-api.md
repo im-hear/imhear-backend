@@ -7,7 +7,7 @@
 - 필수6자리 숫자/대문자 종목코드, limit1~100(기본20). 입력 검증 후 DB 조회.
 - 뉴스는 publishedAt DESC, documentId DESC; 공시는 publishedDate DESC, receiptNo DESC. limit+1만 조회해 hasNext/nextCursor 생성, total count 없음.
 - 커서는 버전·종류·symbol·정렬키를 제한 길이 Base64URL로 묶고 다른 종류/종목 재사용은400. 바인딩된 SQL만 사용한다.
-- items: 제목·식별자·기업/종목·원천 게시시각/날짜·수집시각·출처·원문링크·revision. 뉴스는 요청symbol의 최신 검색 스냅샷 설명만 제공하고 snippet유형·검색어·관측시각·해시를 구분한다. 누락된 스냅샷7건은 다른 종목 값으로 대체하지 않고 null로 반환한다.
+- items: 제목·식별자·기업/종목·원천 게시시각/날짜·수집시각·출처·원문링크·revision. 뉴스는 요청symbol의 최신 검색 스냅샷 설명만 제공하고 snippet유형·검색어·관측시각·해시를 구분한다. 누락된 검색 스냅샷은 다른 종목 값으로 대체하지 않고 null로 반환한다.
 - 공시 날짜만 있는 자료에 임의00:00 시각을 만들지 않는다.
 - 새 API는 RFC9457 ProblemDetail + code/traceId/retryable,400입력/503저장소/500내부오류를 구분. 기존 시세오류형식은 유지.
 - 스키마는 DATA소유, Spring에서 DDL·JPA·복사·Outbox쓰기를 하지 않음. 별도 PostgreSQL 드라이버+Hikari/JdbcTemplate 읽기 어댑터와 SELECT전용역할 사용.
