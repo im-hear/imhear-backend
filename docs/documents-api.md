@@ -157,3 +157,67 @@ query는 필수이며 원문/정규화 후 최대100자, 제어 문자/빈 검�
 응답을 선택한 symbol로 기존 뉴스·공시를 조회합니다. 기업 검색 성공과 자료 존재 여부는 별개입니다.
 기존 SELECT 역할·연결 풀을 재사용하고 외부 DART API 호출·DB 쓰기·마이그레이션은 없습니다.
 Swagger의 같은 뉴스·공시 그룹에서 query로 실행할 수 있습니다.
+
+## 회사명 검색의 기술 스택과 구현 기법
+
+2026-12-14의 `pom.xml`과 실제 구현 기준입니다. 회사 이름을 종목 코드로 찾은 뒤,
+그 코드로 기존 뉴스·공시 API를 조회하는 두 단계 구조입니다. 수집 데이터의 연결 키가 종목 코드이므로
+회사 이름 표기가 달라도 같은 기업의 자료를 조회할 수 있습니다.
+
+| 영역 | 사용 기술 | 이 기능에서 맡은 역할 |
+| --- | --- | --- |
+| 실행·API | Java 21 LTS, Spring Boot 4.0.10, Spring MVC | `GET /api/v1/companies` 입력 검증과 JSON 응답 |
+| DB | PostgreSQL, 수집기의 `dart_corporations` | 회사명·법인번호·종목 코드·수정일을 검색 기준으로 사용 |
+| SQL 접근 | Spring JDBC `NamedParameterJdbcTemplate` | 이름 있는 파라미터 바인딩으로 SQL과 검색값 분리 |
+| 연결 관리 | HikariCP, PostgreSQL JDBC, SELECT 전용 역할 | 기존 문서 조회 풀 재사용, 읽기 권한과 대기·쿼리 시간 제한 |
+| API 계약 | Java record DTO, Spring `ProblemDetail`, springdoc-openapi 3.0.3 | 타입별 응답, 필드 오류·traceId, Swagger 문서 |
+| 검증 | JUnit Jupiter, MockMvc, 실제 PostgreSQL 격리 테스트 | 정규화·별칭·SQL·HTTP 계약 및 읽기 권한 검증 |
+
+PostgreSQL 17.12는 실제 DB/CI 검사에 사용한 버전입니다. 운영 DB의 버전을 이 문서만으로 확정하지 않습니다.
+의존성 버전 선언은 [pom.xml](../pom.xml), 실행 환경은 [README](../README.md)를 기준으로 확인합니다.
+
+### 검색값 정규화와 별칭
+
+[CompanyQuery](../src/main/java/com/imhear/backend/documents/application/CompanyQuery.java)는
+표시용 query와 내부 검색용 term/alias를 나눕니다.
+
+1. Java `Normalizer.Form.NFKC`로 전각 영문 등 호환 문자를 정규화합니다. `ＳＫ`를 `SK`로 맞추는 방식입니다.
+2. 내부 검색값은 공백을 제거하고 `Locale.ROOT` 소문자로 바꿉니다. `삼성 전자`, `sk 하이닉스`를 같은 기준으로 비교합니다.
+3. `네이버↔naver`, `엘지↔lg`, `에스케이↔sk` 접두어는 원문을 유지한 채 별도 검색값을 만듭니다.
+   한글 원래 이름이 검색에서 사라지지 않도록 두 값을 함께 조회합니다.
+4. DB 회사명에도 PostgreSQL `normalize(..., NFKC)`, `regexp_replace`, `lower`를 적용해 비교 기준을 맞춥니다.
+
+### PostgreSQL 조회·정렬
+
+[PostgresDocumentStore.companies](../src/main/java/com/imhear/backend/documents/infrastructure/PostgresDocumentStore.java)의
+CTE는 대표 회사 행 선택과 검색값 생성을 나눕니다.
+
+| 기법 | 적용과 이유 |
+| --- | --- |
+| `DISTINCT ON` | 같은 종목 코드의 여러 법인 행 중 수정일 최신, 동률이면 법인번호 내림차순으로 한 행 선택. 수정일 null은 뒤에 배치 |
+| `COLLATE "C"` | 종목 코드·법인번호의 ASCII 식별자 정렬을 일관되게 유지 |
+| `LIKE` | 회사명 부분 일치, 종목 코드 접두어 일치. 정규화된 원문과 별칭을 함께 비교 |
+| `ORDER BY CASE` | 원문/코드 정확 일치 → 별칭 정확 일치 → 원문 접두어 → 별칭 접두어 → 나머지 부분 일치 |
+| 정렬 동률 해소 | 검색 이름 길이·검색 이름·코드 순으로 결과 순서를 결정 |
+| 바인딩과 `ESCAPE '!'` | 검색값을 바인딩하고 `%`, `_`, `!`를 문자로 이스케이프해 와일드카드 확장을 방지 |
+| `LIMIT limit + 1` | 한 번의 SQL로 최대 결과 수와 `hasMore` 판단. 전체 결과 개수 쿼리를 추가하지 않음 |
+
+회사 검색의 `hasMore`는 이름을 더 입력하도록 안내하기 위한 값입니다.
+선택한 코드의 뉴스·공시 목록은 기존의 커서 기반 페이지 조회를 그대로 사용합니다.
+검색 요청마다 이미 저장된 기업 목록을 읽으며, 이 경로에서 외부 제공자 호출이나 수집 작업을 시작하지 않습니다.
+
+### 책임과 검증 경계
+
+Controller는 HTTP 계약, `CompanyQuery`는 입력 정책, `DocumentService`는 결과 크기와 응답 구성,
+`DocumentStore` 구현은 SQL을 담당합니다. 기존 문서 도메인 안에서 이 경계를 재사용했습니다.
+[DocumentConfiguration](../src/main/java/com/imhear/backend/documents/infrastructure/DocumentConfiguration.java)의
+읽기 전용 풀 설정과 DB 역할의 SELECT 권한을 함께 적용합니다. 풀의 readOnly 설정만으로 권한을 보장하지 않습니다.
+
+실제 PG 테스트는 호출별 격리 스키마에서 중복 코드·한글/영문 원문·특수문자·이름 정렬을 검증했습니다.
+성능은 `EXPLAIN (ANALYZE, BUFFERS)`와 한 요청 SQL 수, p50/p95로 측정했습니다.
+고중복 스트레스의 목표 초과, 실제 DB 검색과 Linux 확인 결과는
+[회사명 검색 검증 기록](evidence/company-search-validation.md)에 구분해 남겼습니다.
+현재 카탈로그의 과거 법인·종목 포함 여부는 거래 가능 종목의 판단과 분리해야 합니다.
+
+이번 기술 설명 추가는 문서 변경이며 실행 경로·의존성·SQL은 바꾸지 않습니다.
+성능 재측정은 해당 없음이며 위 검증 기록의 기존 측정 결과를 인용합니다.
