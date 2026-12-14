@@ -1,0 +1,42 @@
+package com.imhear.backend.documents.application;
+
+import java.util.List;
+
+public class DocumentService {
+    private final DocumentStore store;
+
+    public DocumentService(DocumentStore store) {
+        this.store = store;
+    }
+
+    public DocumentData.Page<DocumentData.News> news(String symbol, int limit, String token) {
+        var query = DocumentQuery.parse(DocumentQuery.Kind.NEWS, symbol, limit, token);
+        List<DocumentData.News> rows = store.news(query);
+        boolean hasNext = rows.size() > limit;
+        var items = rows.subList(0, Math.min(rows.size(), limit));
+        String cursor = null;
+        if (hasNext) {
+            var last = items.getLast();
+            cursor = DocumentCursor.encode(
+                    query.kind(),
+                    symbol,
+                    last.publishedAt().toString(),
+                    last.id().substring("naver-news:".length()));
+        }
+        return new DocumentData.Page<>(symbol, items, cursor, hasNext);
+    }
+
+    public DocumentData.Page<DocumentData.Disclosure> disclosures(String symbol, int limit, String token) {
+        var query = DocumentQuery.parse(DocumentQuery.Kind.DISCLOSURES, symbol, limit, token);
+        List<DocumentData.Disclosure> rows = store.disclosures(query);
+        boolean hasNext = rows.size() > limit;
+        var items = rows.subList(0, Math.min(rows.size(), limit));
+        String cursor = null;
+        if (hasNext) {
+            var last = items.getLast();
+            cursor = DocumentCursor.encode(
+                    query.kind(), symbol, last.publishedDate().toString(), last.receiptNo());
+        }
+        return new DocumentData.Page<>(symbol, items, cursor, hasNext);
+    }
+}
