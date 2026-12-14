@@ -82,6 +82,10 @@ class DocumentServiceTests {
         List<DocumentData.Disclosure> disclosures = List.of();
         DocumentQuery last;
 
+        public List<DocumentData.Company> companies(CompanyQuery query) {
+            return List.of();
+        }
+
         public List<DocumentData.News> news(DocumentQuery query) {
             last = query;
             return news;

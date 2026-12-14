@@ -44,6 +44,17 @@ class DocumentController {
         this.service = service;
     }
 
+    @GetMapping("/companies")
+    @Operation(
+            summary = "뉴스·공시 회사 검색",
+            description =
+                    "DART 기업 목록의 종목코드가 있는 기업을 이름 일부 또는 코드 접두어로 조회합니다. 공백·대소문자·일부 한글/영문 표기를 정규화하며 시장·거래 상태를 추측하지 않습니다.")
+    DocumentData.Companies companies(
+            @Parameter(description = "회사명 또는 코드, 최대100자", example = "삼성") @RequestParam String query,
+            @Parameter(description = "결과 수1~100") @RequestParam(defaultValue = "10") int limit) {
+        return service.companies(query, limit);
+    }
+
     @GetMapping("/news")
     @Operation(
             summary = "종목 뉴스 조회",

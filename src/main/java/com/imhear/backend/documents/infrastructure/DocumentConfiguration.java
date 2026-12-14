@@ -23,6 +23,10 @@ class DocumentConfiguration {
     @ConditionalOnProperty(name = "documents.store.enabled", havingValue = "false", matchIfMissing = true)
     DocumentStore disconnectedDocuments() {
         return new DocumentStore() {
+            public List<DocumentData.Company> companies(CompanyQuery query) {
+                throw DocumentFailure.unavailable(null);
+            }
+
             public List<DocumentData.News> news(DocumentQuery query) {
                 throw DocumentFailure.unavailable(null);
             }

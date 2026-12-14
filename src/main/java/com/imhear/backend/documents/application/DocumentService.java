@@ -9,6 +9,13 @@ public class DocumentService {
         this.store = store;
     }
 
+    public DocumentData.Companies companies(String text, int limit) {
+        var query = CompanyQuery.parse(text, limit);
+        var rows = store.companies(query);
+        return new DocumentData.Companies(
+                query.query(), rows.subList(0, Math.min(rows.size(), limit)), rows.size() > limit);
+    }
+
     public DocumentData.Page<DocumentData.News> news(String symbol, int limit, String token) {
         var query = DocumentQuery.parse(DocumentQuery.Kind.NEWS, symbol, limit, token);
         List<DocumentData.News> rows = store.news(query);

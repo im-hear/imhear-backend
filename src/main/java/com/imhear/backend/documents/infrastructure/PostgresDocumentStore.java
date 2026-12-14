@@ -58,6 +58,43 @@ public final class PostgresDocumentStore implements DocumentStore {
             """;
 
     @Override
+    public List<DocumentData.Company> companies(CompanyQuery query) {
+        String escaped = query.term().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        var parameters = new MapSqlParameterSource("term", query.term())
+                .addValue("prefix", escaped + "%")
+                .addValue("contains", "%" + escaped + "%")
+                .addValue("fetch", query.limit() + 1);
+        try {
+            return jdbc.query(
+                    """
+                WITH canonical AS (
+                  SELECT DISTINCT ON (stock_code COLLATE "C") stock_code::text AS symbol,name
+                  FROM dart_corporations
+                  WHERE stock_code IS NOT NULL AND stock_code ~ '^[0-9A-Z]{6}$'
+                    AND name IS NOT NULL AND btrim(name)<>''
+                  ORDER BY stock_code COLLATE "C",modified_on DESC NULLS LAST,corp_code COLLATE "C" DESC
+                ), searchable AS (
+                  SELECT symbol,name,lower(regexp_replace(normalize(name,NFKC),'[[:space:]]+','','g')) AS match_name
+                  FROM canonical
+                )
+                SELECT symbol,name FROM searchable
+                WHERE match_name LIKE :contains ESCAPE '!' OR lower(symbol) LIKE :prefix ESCAPE '!'
+                ORDER BY CASE WHEN match_name=:term OR lower(symbol)=:term THEN 0
+                              WHEN match_name LIKE :prefix ESCAPE '!' THEN 1 ELSE 2 END,
+                         char_length(match_name),match_name,symbol
+                LIMIT :fetch
+                """,
+                    parameters,
+                    (rs, row) -> new DocumentData.Company(
+                            required(rs.getString("symbol"), 6), required(rs.getString("name"), 300)));
+        } catch (DataAccessException error) {
+            throw DocumentFailure.unavailable(error);
+        } catch (IllegalArgumentException error) {
+            throw DocumentFailure.invalidData(error);
+        }
+    }
+
+    @Override
     public List<DocumentData.News> news(DocumentQuery query) {
         var parameters = parameters(query);
         String after = "";

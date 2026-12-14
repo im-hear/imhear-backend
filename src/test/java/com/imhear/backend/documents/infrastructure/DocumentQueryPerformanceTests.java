@@ -97,6 +97,58 @@ class DocumentQueryPerformanceTests {
         assertTrue(p95 >= 0);
     }
 
+    @Test
+    void boundedCompanyLookupUsesOneQueryForLargeCatalog() throws Exception {
+        var combined = new StringBuilder();
+        for (boolean duplicateStress : List.of(false, true)) {
+            try (var fixture = new DocumentPgFixture()) {
+                fixture.start();
+                try (var sql = fixture.owner().createStatement()) {
+                    sql.execute(
+                            """
+                  INSERT INTO dart_corporations
+                  SELECT lpad(g::text,8,'0'),CASE WHEN g<=4000 OR %s THEN lpad((100000+g%%4000)::text,6,'0') END,
+                    'Synthetic company '||(g%%4000),'2026-12-14'::date,now()
+                  FROM generate_series(1,100000) g;
+                  ANALYZE dart_corporations;
+                  """
+                                    .formatted(duplicateStress));
+                }
+                try (var pool = DocumentConfiguration.open(new DocumentSettings(
+                        true, fixture.readerUrl(), fixture.readerUser(), fixture.readerPassword(), 4))) {
+                    var jdbc = new RecordedJdbc(pool);
+                    var service = new DocumentService(new PostgresDocumentStore(jdbc));
+                    for (int i = 0; i < 5; i++) service.companies("Synthetic company 25", 10);
+                    var times = new ArrayList<Double>();
+                    for (int i = 0; i < 20; i++) {
+                        int before = jdbc.calls;
+                        long started = System.nanoTime();
+                        var result = service.companies("Synthetic company 25", 10);
+                        times.add((System.nanoTime() - started) / 1_000_000.0);
+                        assertEquals(10, result.items().size());
+                        assertTrue(result.hasMore());
+                        assertEquals(1, jdbc.calls - before);
+                    }
+                    Collections.sort(times);
+                    var report = new StringBuilder(String.format(
+                            Locale.ROOT,
+                            "Synthetic catalog:100000 rows/4000 distinct symbols; duplicateStress=%s; sequential service+JDBC; warmup5,samples20,limit10,target_p95=200ms%n"
+                                    + "company-lookup: p50=%.3fms p95=%.3fms max=%.3fms queries=1 rows=10 errors=0/20%n",
+                            duplicateStress,
+                            times.get(9),
+                            times.get(18),
+                            times.getLast()));
+                    jdbc.queryForList("EXPLAIN (ANALYZE,BUFFERS,FORMAT TEXT) " + jdbc.sql, jdbc.parameters)
+                            .forEach(row -> report.append(row.get("QUERY PLAN")).append('\n'));
+                    Files.createDirectories(Path.of("var"));
+                    combined.append(report).append('\n');
+                    Files.writeString(Path.of("var/company-performance.txt"), combined);
+                    System.out.println(report);
+                }
+            }
+        }
+    }
+
     private static final class RecordedJdbc extends NamedParameterJdbcTemplate {
         int calls;
         String sql;

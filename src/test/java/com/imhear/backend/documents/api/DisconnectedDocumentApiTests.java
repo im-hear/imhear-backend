@@ -21,6 +21,9 @@ class DisconnectedDocumentApiTests {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("code").value("DOCUMENTS_UNAVAILABLE"));
         mvc.perform(get("/api/v1/disclosures").param("symbol", "005930")).andExpect(status().isServiceUnavailable());
+        mvc.perform(get("/api/v1/companies").param("query", "삼성"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("code").value("DOCUMENTS_UNAVAILABLE"));
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
     }
 }

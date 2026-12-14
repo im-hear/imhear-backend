@@ -74,17 +74,19 @@ class DocumentErrors extends ResponseEntityExceptionHandler {
     private ResponseEntity<Object> invalid(String field, String code, HttpServletRequest request, HttpHeaders headers) {
         String safeField =
                 switch (field) {
-                    case "symbol", "limit", "cursor" -> field;
+                    case "symbol", "limit", "cursor", "query" -> field;
                     default -> "request";
                 };
         String message =
                 switch (safeField) {
                     case "symbol" -> "6자리 종목 코드를 입력해주세요.";
+                    case "query" -> "회사명이나 종목 코드를 100자 이내로 입력해주세요.";
                     case "limit" -> "페이지 크기는 1부터 100까지 입력해주세요.";
                     case "cursor" -> "같은 종목·API의 이전 응답 커서를 사용해주세요.";
                     default -> "요청 형식을 확인해주세요.";
                 };
-        var response = problem(400, "INVALID_DOCUMENT_QUERY", "종목 코드와 페이지 크기, 커서를 확인해주세요.", false, request, headers);
+        var response =
+                problem(400, "INVALID_DOCUMENT_QUERY", "검색어와 종목 코드, 페이지 크기, 커서를 확인해주세요.", false, request, headers);
         ((ProblemDetail) response.getBody())
                 .setProperty("fieldErrors", List.of(new DocumentProblem.FieldError(safeField, code, message)));
         return response;

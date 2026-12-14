@@ -7,6 +7,14 @@ import java.util.List;
 public final class DocumentData {
     private DocumentData() {}
 
+    public record Company(String symbol, String companyName) {}
+
+    public record Companies(String query, List<Company> items, boolean hasMore) {
+        public Companies {
+            items = List.copyOf(items);
+        }
+    }
+
     public record Page<T>(String symbol, List<T> items, String nextCursor, boolean hasNext) {
         public Page {
             items = List.copyOf(items);

@@ -20,7 +20,7 @@ class DocumentRoutingErrors {
     @ExceptionHandler({HttpRequestMethodNotSupportedException.class, HttpMediaTypeNotAcceptableException.class})
     ResponseEntity<Object> routing(Exception error, HttpServletRequest request) throws Exception {
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        if (!path.equals("/api/v1/news") && !path.equals("/api/v1/disclosures")) {
+        if (!path.equals("/api/v1/news") && !path.equals("/api/v1/disclosures") && !path.equals("/api/v1/companies")) {
             throw error;
         }
         var response = (ErrorResponse) error;
