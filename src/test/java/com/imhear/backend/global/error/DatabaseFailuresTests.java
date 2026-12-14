@@ -1,4 +1,4 @@
-package com.imhear.backend.shared.infrastructure;
+package com.imhear.backend.global.error;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

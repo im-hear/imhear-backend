@@ -1,4 +1,4 @@
-package com.imhear.backend.shared.api;
+package com.imhear.backend.global.error;
 
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletResponse;

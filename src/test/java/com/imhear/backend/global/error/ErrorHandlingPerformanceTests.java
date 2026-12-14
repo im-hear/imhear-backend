@@ -1,4 +1,4 @@
-package com.imhear.backend.shared.api;
+package com.imhear.backend.global.error;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;

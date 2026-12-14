@@ -1,4 +1,4 @@
-package com.imhear.backend.shared.api;
+package com.imhear.backend.global.error;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;

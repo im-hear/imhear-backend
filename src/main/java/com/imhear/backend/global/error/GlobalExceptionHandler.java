@@ -1,6 +1,5 @@
-package com.imhear.backend.shared.api;
+package com.imhear.backend.global.error;
 
-import com.imhear.backend.shared.infrastructure.DatabaseFailures;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
