@@ -1,0 +1,15 @@
+[
+  {
+    "start": "2026-12-07T00:00:00Z",
+    "intervalSeconds": 60,
+    "open": "70000",
+    "high": "70000",
+    "low": "70000",
+    "close": "70000",
+    "volume": 0,
+    "version": 846221584651582428,
+    "source": "kiwoom-rest-minute",
+    "status": "provisional",
+    "coverage": "unknown"
+  }
+]

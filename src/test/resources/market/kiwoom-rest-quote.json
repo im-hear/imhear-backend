@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "dataset": "live-kiwoom-paper",
+  "symbol": "005930",
+  "market": "KRX",
+  "price": "70000",
+  "eventTime": null,
+  "receivedAt": "2026-12-07T00:00:02+00:00",
+  "chartAsOf": "2026-12-07T00:00:00Z",
+  "source": "kiwoom-rest-price",
+  "eventId": "b01359e48d71462b4f999d1247964ed4c0f3670785ad32c3046fabd12533da98",
+  "rawResponse": {
+    "stk_cd": "005930",
+    "cur_prc": "-70000"
+  },
+  "rawMinuteResponse": [
+    {
+      "stk_cd": "005930",
+      "stk_min_pole_chart_qry": [
+        {
+          "cntr_tm": "20261207090000",
+          "open_pric": "70000",
+          "high_pric": "70000",
+          "low_pric": "70000",
+          "cur_prc": "70000",
+          "trde_qty": "0"
+        }
+      ]
+    }
+  ]
+}
