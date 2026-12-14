@@ -18,6 +18,10 @@
 6. 기존 PR 템플릿으로 결과와 미검증 범위를 남긴다. 기능 PR은 develop 대상 Squash,
    develop → main 릴리스는 Merge commit을 사용한다. 팀원 Approve 후 병합한다.
 
+## HTTP·DB 오류를 변경할 때
+
+[오류 처리 품질 계약](CONSTRAINTS.md)을 먼저 읽는다. 중앙 Advice와 오류 카탈로그를 재사용하고, 실제 MVC resolver·DB 분류 회귀 검사를 추가한다. JDK 21의 Maven verify가 구조 검사까지 통과한 결과를 PR에 남긴다.
+
 ## 반드시 지킬 경계
 
 - 승인·체결·잔고·원장의 최종 책임은 Spring이다. 사용자 소유권·초안 상태·시세 유효성·가용 잔고를 쓰기 시점에 검증한다.
