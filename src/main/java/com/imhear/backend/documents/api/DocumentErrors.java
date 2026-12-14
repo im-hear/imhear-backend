@@ -52,7 +52,7 @@ class DocumentErrors extends ResponseEntityExceptionHandler {
                 headers);
     }
 
-    private ResponseEntity<Object> problem(
+    ResponseEntity<Object> problem(
             int status,
             String code,
             String detail,

@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.imhear.backend.documents.application.*;
@@ -101,6 +102,19 @@ class DocumentApiTests {
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("code").value("INTERNAL_ERROR"))
                 .andExpect(content().string(not(containsString("private-database"))));
+    }
+
+    @Test
+    void routingFailuresKeepTheirHttpStatusAndProblemContract() throws Exception {
+        mvc.perform(post("/api/v1/news").param("symbol", "005930"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("traceId").exists())
+                .andExpect(header().string("Allow", containsString("GET")));
+        mvc.perform(get("/api/v1/disclosures").param("symbol", "005930").accept("text/plain"))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(jsonPath("code").value("INVALID_REQUEST"));
+        verifyNoInteractions(store);
     }
 
     @Test

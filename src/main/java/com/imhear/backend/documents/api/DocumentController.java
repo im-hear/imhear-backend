@@ -12,21 +12,30 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/v1")
+@RequestMapping(path = "/api/v1", produces = "application/json")
 @Tag(name = "뉴스·공시", description = "PostgreSQL에 수집한 종목별 뉴스 검색 결과와 DART 공시 목록")
 @ApiResponses({
     @ApiResponse(
             responseCode = "400",
             description = "종목·페이지 크기·커서 오류",
-            content = @Content(schema = @Schema(implementation = DocumentProblem.class))),
+            content =
+                    @Content(
+                            mediaType = "application/problem+json",
+                            schema = @Schema(implementation = DocumentProblem.class))),
     @ApiResponse(
             responseCode = "503",
             description = "저장소 미설정·장애 또는 잘못된 저장 데이터",
-            content = @Content(schema = @Schema(implementation = DocumentProblem.class))),
+            content =
+                    @Content(
+                            mediaType = "application/problem+json",
+                            schema = @Schema(implementation = DocumentProblem.class))),
     @ApiResponse(
             responseCode = "500",
             description = "내부 처리 오류",
-            content = @Content(schema = @Schema(implementation = DocumentProblem.class)))
+            content =
+                    @Content(
+                            mediaType = "application/problem+json",
+                            schema = @Schema(implementation = DocumentProblem.class)))
 })
 class DocumentController {
     private final DocumentService service;
