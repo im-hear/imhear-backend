@@ -1,0 +1,16 @@
+# Backend 오류 처리 품질 계약
+
+적용: #28의 공통 HTTP 경계. 기존 MarketErrors의 공개 code/message와 SSE 수명 관리는 유지한다. 뉴스·공시의 도메인 오류 및 필드 계약은 해당 기능 PR에서 공통 처리기에 연결한다.
+
+- 프레임워크 4xx는 원래 status와 Allow 등 의미 있는 헤더를 유지한다.
+- 프레임워크 5xx, 구현·SQL 문법·스키마·권한·미분류 DB 오류는 INTERNAL_ERROR / 500 / retryable=false다.
+- 명시적인 일시 DB 장애만 DEPENDENCY_UNAVAILABLE / 503으로 분류한다. 이 공통 경계는 자동 재시도를 승인하지 않으며 retryable=false다. 조회 API는 자체 멱등성/복구 정책을 확인한 뒤 도메인 오류로 번역할 수 있다.
+- ProblemDetail의 HTTP/body.status 일치, 안전한 한국어 detail, code/traceId/retryable, no-store, application/problem+json을 검증한다.
+- exception message, SQL, 요청 값, query string, 토큰은 공개 응답과 공통 오류 로그에 넣지 않는다. 원인 객체는 내부에 보존한다.
+- 이미 committed된 응답은 다시 쓰지 않는다. 스트림 종료/정리는 기존 스트림 경계가 담당한다.
+- 모든 새 MVC Advice는 중앙 GlobalExceptionHandler를 확장해 분류를 재사용한다. 기존 MarketErrors/QuoteStreamErrors만 호환성 예외다.
+- 오류 변경은 실제 MockMvc resolver 회귀 테스트와 분류 테스트를 추가한다. skip, 상태/코드 검증 제거로 통과시키지 않는다.
+- 새 오류는 ApiErrorCode 또는 도메인 API 카탈로그에 status/code/detail/retry 정책을 함께 정의한다. domain/application에 Spring HTTP 타입을 추가하지 않는다.
+
+필수 명령: JDK 21에서 ./mvnw -B -ntp verify. 여기에는 Spotless, HTTP 오류 계약·DB 분류·구조 검사가 포함된다.
+Security filter의 401/403과 서비스 밖 proxy 오류는 Advice의 범위 밖이다. 실제 기능 도입 시 별도 계약 검사를 추가한다.
