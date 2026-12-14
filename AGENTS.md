@@ -18,6 +18,8 @@
 6. 기존 PR 템플릿으로 결과와 미검증 범위를 남긴다. 기능 PR은 develop 대상 Squash,
    develop → main 릴리스는 Merge commit을 사용한다. 팀원 Approve 후 병합한다.
 
+뉴스·공시 코드를 변경할 때는 [문서 도메인 계층](docs/engineering/documents-domain-layers.md)의 Controller → Service → Repository 경계를 유지하고 DocumentLayerArchitectureTests를 실행한다.
+
 ## HTTP·DB 오류를 변경할 때
 
 [오류 처리 품질 계약](CONSTRAINTS.md)을 먼저 읽는다. 중앙 Advice와 오류 카탈로그를 재사용하고, 실제 MVC resolver·DB 분류 회귀 검사를 추가한다. JDK 21의 Maven verify가 구조 검사까지 통과한 결과를 PR에 남긴다.
