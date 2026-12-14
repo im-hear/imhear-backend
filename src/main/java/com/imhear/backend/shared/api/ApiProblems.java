@@ -30,7 +30,7 @@ final class ApiProblems {
         body.setProperty("code", code.name());
         body.setProperty("traceId", traceId);
         // 공통 경계에서는 작업의 멱등성을 알 수 없으므로 자동 재시도를 허용하지 않는다.
-        body.setProperty("retryable", false);
+        body.setProperty("retryable", code.retryable());
         var headers = new HttpHeaders();
         headers.putAll(original);
         headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);

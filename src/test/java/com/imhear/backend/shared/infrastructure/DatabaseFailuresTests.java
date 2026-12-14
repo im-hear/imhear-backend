@@ -30,7 +30,14 @@ class DatabaseFailuresTests {
                 new DataAccessResourceFailureException("missing db", new SQLException("secret", "3D000")),
                 new DataAccessResourceFailureException("protocol", new SQLException("secret", "08P01")),
                 new DataAccessResourceFailureException("unknown state", new SQLException("secret", "99999")),
-                new DataIntegrityViolationException("integrity"));
+                new DataIntegrityViolationException("integrity"),
+                chainedPermanentFailure());
+    }
+
+    private static DataAccessException chainedPermanentFailure() {
+        var sql = new SQLException("connection", "08006");
+        sql.setNextException(new SQLException("permission", "42501"));
+        return new DataAccessResourceFailureException("multiple errors", sql);
     }
 
     @ParameterizedTest

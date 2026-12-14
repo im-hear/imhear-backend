@@ -132,6 +132,31 @@ class GlobalExceptionHandlerTests {
         assertThat(response.getContentAsString()).isEqualTo("started");
     }
 
+    @Test
+    void logsOnlySafeIdentifiersAndKeepsTheInternalCause() throws Exception {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(ApiProblems.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        var sql = new SQLException("private-secret SQL", "42703");
+        controller.failure = new BadSqlGrammarException("private-task", "private-query", sql);
+        try {
+            var result = mvc.perform(get("/contract/failure?token=private-secret"))
+                    .andExpect(status().isInternalServerError())
+                    .andReturn();
+            assertThat(controller.failure.getCause()).isSameAs(sql);
+            assertThat(appender.list).hasSize(1);
+            var event = appender.list.getFirst();
+            assertThat(event.getFormattedMessage())
+                    .contains("INTERNAL_ERROR", result.getResponse().getHeader("X-Trace-Id"))
+                    .doesNotContain("private-secret", "private-task", "private-query");
+            assertThat(event.getThrowableProxy()).isNull();
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
     @RestController
     static class FailureController {
         RuntimeException failure;

@@ -14,3 +14,5 @@
 
 필수 명령: JDK 21에서 ./mvnw -B -ntp verify. 여기에는 Spotless, HTTP 오류 계약·DB 분류·구조 검사가 포함된다.
 Security filter의 401/403과 서비스 밖 proxy 오류는 Advice의 범위 밖이다. 실제 기능 도입 시 별도 계약 검사를 추가한다.
+
+구현 절차와 호환성 경계: [Backend 전역 예외처리](docs/engineering/backend-exceptions.md).

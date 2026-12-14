@@ -25,6 +25,11 @@ public enum ApiErrorCode {
         return detail;
     }
 
+    /** 공통 오류는 작업의 멱등성이 확인되지 않아 자동 재시도를 허용하지 않는다. */
+    public boolean retryable() {
+        return false;
+    }
+
     public static ApiErrorCode forMvcStatus(HttpStatusCode status) {
         return status.is5xxServerError() ? INTERNAL_ERROR : INVALID_REQUEST;
     }

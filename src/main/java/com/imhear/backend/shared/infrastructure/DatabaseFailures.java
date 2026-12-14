@@ -3,6 +3,7 @@ package com.imhear.backend.shared.infrastructure;
 import java.sql.SQLException;
 import java.sql.SQLRecoverableException;
 import java.sql.SQLTransientException;
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
@@ -21,10 +22,13 @@ public final class DatabaseFailures {
         Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         boolean temporary =
                 error instanceof TransientDataAccessException || error instanceof RecoverableDataAccessException;
-        Throwable cause = error;
-        while (cause != null) {
+        var pending = new ArrayDeque<Throwable>();
+        pending.add(error);
+        while (!pending.isEmpty()) {
+            Throwable cause = pending.removeFirst();
             if (!visited.add(cause) || visited.size() > 32) return false;
             if (cause instanceof SQLException sql) {
+                if (sql.getNextException() != null) pending.addLast(sql.getNextException());
                 String state = sql.getSQLState();
                 if (state != null && !state.isBlank()) {
                     if (!TEMPORARY_STATES.contains(state)) return false;
@@ -33,7 +37,7 @@ public final class DatabaseFailures {
                     temporary = true;
                 }
             }
-            cause = cause.getCause();
+            if (cause.getCause() != null) pending.addLast(cause.getCause());
         }
         return temporary;
     }

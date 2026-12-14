@@ -1,0 +1,32 @@
+package fixtures.errors;
+
+import com.imhear.backend.shared.api.GlobalExceptionHandler;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+public final class ErrorFixtures {
+    @ControllerAdvice
+    public static class IndependentAdvice extends ResponseEntityExceptionHandler {}
+
+    @RestController
+    public static class LocalCatchAll {
+        @ExceptionHandler(Exception.class)
+        String error(Exception error) {
+            return "unsafe";
+        }
+    }
+
+    @RestControllerAdvice
+    public static class SharedAdvice extends GlobalExceptionHandler {}
+
+    @ControllerAdvice
+    public static class BaselineAdvice extends ResponseEntityExceptionHandler {}
+
+    @RestController
+    public static class PerformanceController {
+        @GetMapping("/performance/error-boundary")
+        public String input(@RequestParam int limit) {
+            return "{}";
+        }
+    }
+}
