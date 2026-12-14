@@ -157,6 +157,38 @@ class GlobalExceptionHandlerTests {
         }
     }
 
+    @Test
+    void domainCatalogUsesTheSameSafeProblemWriter() {
+        ApiProblemType type = new ApiProblemType() {
+            public String code() {
+                return "DOCUMENTS_UNAVAILABLE";
+            }
+
+            public org.springframework.http.HttpStatusCode status() {
+                return org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
+            }
+
+            public String detail() {
+                return "공개 안내";
+            }
+
+            public boolean retryable() {
+                return true;
+            }
+        };
+        var response = ApiProblems.response(
+                type,
+                new IllegalStateException("secret"),
+                new ServletWebRequest(new MockHttpServletRequest(), new MockHttpServletResponse()));
+        var body = (org.springframework.http.ProblemDetail) response.getBody();
+        assertThat(body.getStatus()).isEqualTo(503);
+        assertThat(body.getProperties())
+                .containsEntry("code", "DOCUMENTS_UNAVAILABLE")
+                .containsEntry("retryable", true);
+        assertThat(response.getHeaders().getFirst("X-Trace-Id"))
+                .isEqualTo(body.getProperties().get("traceId"));
+    }
+
     @RestController
     static class FailureController {
         RuntimeException failure;
