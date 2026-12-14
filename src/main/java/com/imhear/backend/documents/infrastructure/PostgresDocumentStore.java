@@ -59,10 +59,14 @@ public final class PostgresDocumentStore implements DocumentStore {
 
     @Override
     public List<DocumentData.Company> companies(CompanyQuery query) {
-        String escaped = query.term().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        String escaped = escapeLike(query.term());
+        String aliasEscaped = escapeLike(query.alias());
         var parameters = new MapSqlParameterSource("term", query.term())
                 .addValue("prefix", escaped + "%")
                 .addValue("contains", "%" + escaped + "%")
+                .addValue("aliasTerm", query.alias())
+                .addValue("aliasPrefix", aliasEscaped + "%")
+                .addValue("aliasContains", "%" + aliasEscaped + "%")
                 .addValue("fetch", query.limit() + 1);
         try {
             return jdbc.query(
@@ -78,9 +82,12 @@ public final class PostgresDocumentStore implements DocumentStore {
                   FROM canonical
                 )
                 SELECT symbol,name FROM searchable
-                WHERE match_name LIKE :contains ESCAPE '!' OR lower(symbol) LIKE :prefix ESCAPE '!'
+                WHERE match_name LIKE :contains ESCAPE '!' OR match_name LIKE :aliasContains ESCAPE '!'
+                  OR lower(symbol) LIKE :prefix ESCAPE '!'
                 ORDER BY CASE WHEN match_name=:term OR lower(symbol)=:term THEN 0
-                              WHEN match_name LIKE :prefix ESCAPE '!' THEN 1 ELSE 2 END,
+                              WHEN match_name=:aliasTerm THEN 1
+                              WHEN match_name LIKE :prefix ESCAPE '!' THEN 2
+                              WHEN match_name LIKE :aliasPrefix ESCAPE '!' THEN 3 ELSE 4 END,
                          char_length(match_name),match_name,symbol
                 LIMIT :fetch
                 """,
@@ -172,6 +179,10 @@ public final class PostgresDocumentStore implements DocumentStore {
         } catch (IllegalArgumentException error) {
             throw DocumentFailure.invalidData(error);
         }
+    }
+
+    private static String escapeLike(String value) {
+        return value.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     private static MapSqlParameterSource parameters(DocumentQuery query) {

@@ -1,49 +1,49 @@
 Synthetic catalog:100000 rows/4000 distinct symbols; duplicateStress=false; sequential service+JDBC; warmup5,samples20,limit10,target_p95=200ms
-company-lookup: p50=23.681ms p95=35.425ms max=46.631ms queries=1 rows=10 errors=0/20
-Limit  (cost=233.00..233.00 rows=1 width=94) (actual time=20.902..20.905 rows=11 loops=1)
+company-lookup: p50=39.923ms p95=67.506ms max=67.540ms queries=1 rows=10 errors=0/20
+Limit  (cost=192.21..192.21 rows=1 width=94) (actual time=37.241..37.245 rows=11 loops=1)
   Buffers: shared hit=56
-  ->  Sort  (cost=233.00..233.00 rows=1 width=94) (actual time=20.900..20.902 rows=11 loops=1)
-        Sort Key: (CASE WHEN ((lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) = 'syntheticcompany25'::text) OR (lower(canonical.symbol) = 'syntheticcompany25'::text)) THEN 0 WHEN (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ 'syntheticcompany25%'::text) THEN 1 ELSE 2 END), (char_length(lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)))), (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text))), canonical.symbol
+  ->  Sort  (cost=192.21..192.21 rows=1 width=94) (actual time=37.240..37.242 rows=11 loops=1)
+        Sort Key: (CASE WHEN ((lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) = 'syntheticcompany25'::text) OR (lower(canonical.symbol) = 'syntheticcompany25'::text)) THEN 0 WHEN (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) = 'syntheticcompany25'::text) THEN 1 WHEN (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ 'syntheticcompany25%'::text) THEN 2 WHEN (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ 'syntheticcompany25%'::text) THEN 3 ELSE 4 END), (char_length(lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)))), (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text))), canonical.symbol
         Sort Method: top-N heapsort  Memory: 26kB
         Buffers: shared hit=56
-        ->  Subquery Scan on canonical  (cost=228.28..232.99 rows=1 width=94) (actual time=6.417..20.853 rows=111 loops=1)
-              Filter: ((lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ '%syntheticcompany25%'::text) OR (lower(canonical.symbol) ~~ 'syntheticcompany25%'::text))
+        ->  Subquery Scan on canonical  (cost=186.32..192.20 rows=1 width=94) (actual time=6.145..37.183 rows=111 loops=1)
+              Filter: ((lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ '%syntheticcompany25%'::text) OR (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ '%syntheticcompany25%'::text) OR (lower(canonical.symbol) ~~ 'syntheticcompany25%'::text))
               Rows Removed by Filter: 3890
               Buffers: shared hit=56
-              ->  Unique  (cost=228.28..229.07 rows=155 width=122) (actual time=6.297..7.021 rows=4001 loops=1)
+              ->  Unique  (cost=186.32..187.06 rows=145 width=122) (actual time=5.789..6.810 rows=4001 loops=1)
                     Buffers: shared hit=56
-                    ->  Sort  (cost=228.28..228.68 rows=158 width=122) (actual time=6.295..6.443 rows=4001 loops=1)
+                    ->  Sort  (cost=186.32..186.69 rows=148 width=122) (actual time=5.787..6.023 rows=4001 loops=1)
                           Sort Key: ((dart_corporations.stock_code)::character(6)) COLLATE "C", dart_corporations.modified_on DESC NULLS LAST, ((dart_corporations.corp_code)::character(8)) COLLATE "C" DESC
                           Sort Method: quicksort  Memory: 378kB
                           Buffers: shared hit=56
-                          ->  Index Scan using dart_corporation_symbol on dart_corporations  (cost=0.29..222.51 rows=158 width=122) (actual time=0.038..4.970 rows=4001 loops=1)
+                          ->  Index Scan using dart_corporation_symbol on dart_corporations  (cost=0.29..180.99 rows=148 width=122) (actual time=0.025..4.577 rows=4001 loops=1)
                                 Index Cond: (stock_code IS NOT NULL)
                                 Filter: ((name IS NOT NULL) AND (stock_code ~ '^[0-9A-Z]{6}$'::text) AND (btrim((name)::text) <> ''::text))
                                 Buffers: shared hit=56
-Planning Time: 0.261 ms
-Execution Time: 20.945 ms
+Planning Time: 0.219 ms
+Execution Time: 37.282 ms
 
 Synthetic catalog:100000 rows/4000 distinct symbols; duplicateStress=true; sequential service+JDBC; warmup5,samples20,limit10,target_p95=200ms
-company-lookup: p50=196.936ms p95=213.790ms max=254.933ms queries=1 rows=10 errors=0/20
-Limit  (cost=18351.89..18351.92 rows=11 width=94) (actual time=216.152..216.155 rows=11 loops=1)
+company-lookup: p50=250.394ms p95=293.648ms max=328.588ms queries=1 rows=10 errors=0/20
+Limit  (cost=18392.36..18392.39 rows=11 width=94) (actual time=235.065..235.068 rows=11 loops=1)
   Buffers: shared hit=1031, temp read=760 written=762
-  ->  Sort  (cost=18351.89..18351.94 rows=20 width=94) (actual time=216.150..216.152 rows=11 loops=1)
-        Sort Key: (CASE WHEN ((lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) = 'syntheticcompany25'::text) OR (lower(canonical.symbol) = 'syntheticcompany25'::text)) THEN 0 WHEN (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ 'syntheticcompany25%'::text) THEN 1 ELSE 2 END), (char_length(lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)))), (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text))), canonical.symbol
+  ->  Sort  (cost=18392.36..18392.41 rows=21 width=94) (actual time=235.063..235.065 rows=11 loops=1)
+        Sort Key: (CASE WHEN ((lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) = 'syntheticcompany25'::text) OR (lower(canonical.symbol) = 'syntheticcompany25'::text)) THEN 0 WHEN (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) = 'syntheticcompany25'::text) THEN 1 WHEN (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ 'syntheticcompany25%'::text) THEN 2 WHEN (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ 'syntheticcompany25%'::text) THEN 3 ELSE 4 END), (char_length(lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)))), (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text))), canonical.symbol
         Sort Method: top-N heapsort  Memory: 26kB
         Buffers: shared hit=1031, temp read=760 written=762
-        ->  Subquery Scan on canonical  (cost=17753.13..18351.46 rows=20 width=94) (actual time=177.592..216.096 rows=111 loops=1)
-              Filter: ((lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ '%syntheticcompany25%'::text) OR (lower(canonical.symbol) ~~ 'syntheticcompany25%'::text))
+        ->  Subquery Scan on canonical  (cost=17753.13..18391.90 rows=21 width=94) (actual time=172.695..234.996 rows=111 loops=1)
+              Filter: ((lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ '%syntheticcompany25%'::text) OR (lower(regexp_replace(NORMALIZE(canonical.name, NFKC), '[[:space:]]+'::text, ''::text, 'g'::text)) ~~ '%syntheticcompany25%'::text) OR (lower(canonical.symbol) ~~ 'syntheticcompany25%'::text))
               Rows Removed by Filter: 3890
               Buffers: shared hit=1031, temp read=760 written=762
-              ->  Unique  (cost=17753.13..18250.59 rows=4001 width=122) (actual time=177.319..202.241 rows=4001 loops=1)
+              ->  Unique  (cost=17753.13..18250.59 rows=4000 width=122) (actual time=172.342..204.581 rows=4001 loops=1)
                     Buffers: shared hit=1031, temp read=760 written=762
-                    ->  Sort  (cost=17753.13..18001.86 rows=99491 width=122) (actual time=177.317..194.917 rows=100001 loops=1)
+                    ->  Sort  (cost=17753.13..18001.86 rows=99491 width=122) (actual time=172.339..195.239 rows=100001 loops=1)
                           Sort Key: ((dart_corporations.stock_code)::character(6)) COLLATE "C", dart_corporations.modified_on DESC NULLS LAST, ((dart_corporations.corp_code)::character(8)) COLLATE "C" DESC
                           Sort Method: external merge  Disk: 6080kB
                           Buffers: shared hit=1031, temp read=760 written=762
-                          ->  Seq Scan on dart_corporations  (cost=0.00..3029.74 rows=99491 width=122) (actual time=0.026..107.478 rows=100001 loops=1)
+                          ->  Seq Scan on dart_corporations  (cost=0.00..3029.74 rows=99491 width=122) (actual time=0.023..99.472 rows=100001 loops=1)
                                 Filter: ((stock_code IS NOT NULL) AND (name IS NOT NULL) AND (stock_code ~ '^[0-9A-Z]{6}$'::text) AND (btrim((name)::text) <> ''::text))
                                 Buffers: shared hit=1031
-Planning Time: 0.288 ms
-Execution Time: 218.256 ms
+Planning Time: 0.254 ms
+Execution Time: 237.120 ms
 

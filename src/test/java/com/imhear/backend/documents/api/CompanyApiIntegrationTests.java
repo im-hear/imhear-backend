@@ -45,7 +45,13 @@ class CompanyApiIntegrationTests {
       ('09990003','000660','SK하이닉스','2026-12-14',now()),
       ('09990004','035420','NAVER','2026-12-14',now()),
       ('09990005',null,'삼성비상장','2026-12-14',now()),
-      ('09990006','123456','기업_%!','2026-12-14',now());
+      ('09990006','123456','기업_%!','2026-12-14',now()),
+      ('09990007','989001','네이버모빌리티','2026-12-14',now()),
+      ('09990008','989002','NAVER모빌리티','2026-12-14',now()),
+      ('09990009','989003','엘지모빌리티','2026-12-14',now()),
+      ('09990010','989004','LG모빌리티','2026-12-14',now()),
+      ('09990011','989005','에스케이모빌리티','2026-12-14',now()),
+      ('09990012','989006','SK모빌리티','2026-12-14',now());
     """);
         }
     }
@@ -89,6 +95,16 @@ class CompanyApiIntegrationTests {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("items", hasSize(1)))
                     .andExpect(jsonPath("items[0].symbol").value("123456"));
+        }
+    }
+
+    @Test
+    void literalCompanyNamesRemainSearchableAlongsideAliases() throws Exception {
+        for (String name : new String[] {"네이버모빌리티", "NAVER모빌리티", "엘지모빌리티", "LG모빌리티", "에스케이모빌리티", "SK모빌리티"}) {
+            mvc.perform(get("/api/v1/companies").param("query", name))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("items", hasSize(2)))
+                    .andExpect(jsonPath("items[0].companyName").value(name));
         }
     }
 
