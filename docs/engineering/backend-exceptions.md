@@ -26,7 +26,7 @@ Controller → 도메인별 Advice (명시한 업무 실패)
 
 공통 오류의 retryable은 false다. 503이라는 이유로 주문을 다시 보내지 않는다. 조회와 같이 안전한 사용 사례가 복구 정책을 확인한 경우에만 도메인 오류 계약에서 제한 재시도를 결정한다. DatabaseFailures는 상태의 분류만 하며 재접속·재시도를 실행하지 않는다.
 
-DB 분류는 Spring transient/recoverable 타입과 JDBC SQLState를 확인한다. 원인·nextException 중 알려지지 않은 SQLState나 영구 상태가 하나라도 있으면 500으로 남긴다. 무한 원인 순환/과도한 체인은 보수적으로 처리한다. SQLState allowlist 확대는 제공자 문서와 실제 실패 회귀 테스트를 함께 제출한다.
+DB 분류는 Spring transient/recoverable 타입과 JDBC SQLState를 확인한다. 원인·nextException 중 알려지지 않은 SQLState나 영구 상태/타입이 하나라도 있으면 500으로 남긴다. Hikari처럼 같은 원인을 두 경로로 가리키는 것은 중복 검사 없이 처리하고, 현재 탐색 중인 노드로 돌아가는 실제 순환만 차단한다. 무한 원인 순환/과도한 체인은 보수적으로 처리한다. SQLState allowlist 확대는 제공자 문서와 실제 실패 회귀 테스트를 함께 제출한다.
 
 ## 변경 시 검증
 
@@ -35,6 +35,8 @@ DB 분류는 Spring transient/recoverable 타입과 JDBC SQLState를 확인한�
 2. MockMvc의 실제 resolver 경로에서 status, body.status, code, retryable, application/problem+json, no-store, traceId와 프레임워크 헤더를 검증한다.
 3. 의존성 실패는 일시 오류와 문법/권한/미분류 오류를 함께 테스트한다. cause를 보존하고 SQL·원문 예외 메시지·query string이 응답/공통 오류 로그에 없는지 확인한다.
 4. JDK 21로 Maven verify를 실행한다. ErrorHandlingArchitectureTests가 독립 Advice와 Controller 안의 로컬 예외 처리기를 탐지한다. 위반/정상 fixture로 검사 자체도 검증한다.
+
+instance는 요청 경로나 query가 아닌 서버 발급 urn:uuid:<traceId>다.
 
 공통 로그는 오류 code·서버 traceId·예외 클래스만 기록한다. 임의 SQLException의 stack trace/message를 그대로 출력하지 않는다. traceId가 응답의 X-Trace-Id 및 body와 일치하는지 검사한다.
 

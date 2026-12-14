@@ -19,7 +19,8 @@ class DatabaseFailuresTests {
                 new DataAccessResourceFailureException("connect", new SQLException("secret", "08006")),
                 new DataAccessResourceFailureException("shutdown", new SQLException("secret", "57P01")),
                 new ConcurrencyFailureException("serialization", new SQLException("secret", "40001")),
-                new DataAccessResourceFailureException("driver temporary", new SQLTransientException()));
+                new DataAccessResourceFailureException("driver temporary", new SQLTransientException()),
+                hikariConnectionFailure());
     }
 
     static Stream<DataAccessException> permanent() {
@@ -31,7 +32,30 @@ class DatabaseFailuresTests {
                 new DataAccessResourceFailureException("protocol", new SQLException("secret", "08P01")),
                 new DataAccessResourceFailureException("unknown state", new SQLException("secret", "99999")),
                 new DataIntegrityViolationException("integrity"),
-                chainedPermanentFailure());
+                chainedPermanentFailure(),
+                new QueryTimeoutException("wrapper", new java.sql.SQLSyntaxErrorException("private")),
+                new QueryTimeoutException("wrapper", new java.sql.SQLIntegrityConstraintViolationException("private")),
+                new QueryTimeoutException("wrapper", new java.sql.SQLInvalidAuthorizationSpecException("private")),
+                new QueryTimeoutException("wrapper", new java.sql.SQLDataException("private")),
+                new QueryTimeoutException("wrapper", new java.sql.SQLFeatureNotSupportedException("private")),
+                new QueryTimeoutException("wrapper", new DataIntegrityViolationException("private")),
+                new DataIntegrityViolationException("private", new SQLTransientException()),
+                cyclicFailure());
+    }
+
+    private static DataAccessException hikariConnectionFailure() {
+        var network = new SQLException("private", "08006");
+        var timeout = new java.sql.SQLTransientConnectionException("pool timeout", "08006", 0, network);
+        timeout.setNextException(network);
+        return new org.springframework.jdbc.CannotGetJdbcConnectionException("failed", timeout);
+    }
+
+    private static DataAccessException cyclicFailure() {
+        var first = new SQLException("private", "08006");
+        var second = new SQLException("private", "08006");
+        first.initCause(second);
+        second.initCause(first);
+        return new DataAccessResourceFailureException("cycle", first);
     }
 
     private static DataAccessException chainedPermanentFailure() {

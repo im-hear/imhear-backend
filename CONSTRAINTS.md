@@ -3,7 +3,7 @@
 적용: #28의 공통 HTTP 경계. 기존 MarketErrors의 공개 code/message와 SSE 수명 관리는 유지한다. 뉴스·공시의 도메인 오류 및 필드 계약은 해당 기능 PR에서 공통 처리기에 연결한다.
 
 - 프레임워크 4xx는 원래 status와 Allow 등 의미 있는 헤더를 유지한다.
-- 프레임워크 5xx, 구현·SQL 문법·스키마·권한·미분류 DB 오류는 INTERNAL_ERROR / 500 / retryable=false다.
+- 프레임워크 5xx는 본래 HTTP 상태와 의미를 유지하고 INTERNAL_ERROR / retryable=false로 처리한다. 구현·SQL 문법·스키마·권한·미분류 DB 오류는 INTERNAL_ERROR / 500 / retryable=false다.
 - 명시적인 일시 DB 장애만 DEPENDENCY_UNAVAILABLE / 503으로 분류한다. 이 공통 경계는 자동 재시도를 승인하지 않으며 retryable=false다. 조회 API는 자체 멱등성/복구 정책을 확인한 뒤 도메인 오류로 번역할 수 있다.
 - ProblemDetail의 HTTP/body.status 일치, 안전한 한국어 detail, code/traceId/retryable, no-store, application/problem+json을 검증한다.
 - exception message, SQL, 요청 값, query string, 토큰은 공개 응답과 공통 오류 로그에 넣지 않는다. 원인 객체는 내부에 보존한다.
@@ -16,3 +16,5 @@
 Security filter의 401/403과 서비스 밖 proxy 오류는 Advice의 범위 밖이다. 실제 기능 도입 시 별도 계약 검사를 추가한다.
 
 구현 절차와 호환성 경계: [Backend 전역 예외처리](docs/engineering/backend-exceptions.md).
+
+공통 오류의 instance는 요청 경로 대신 서버가 생성한 urn:uuid:<traceId>다. 경로 변수·matrix parameter도 공개 오류에 반사하지 않는다.

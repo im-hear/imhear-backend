@@ -44,7 +44,7 @@ class GlobalExceptionHandlerTests {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                     .andExpect(jsonPath("$.retryable").value(false))
-                    .andExpect(jsonPath("$.instance").value("/contract/input"))
+                    .andExpect(jsonPath("$.instance").value(org.hamcrest.Matchers.startsWith("urn:uuid:")))
                     .andExpect(content()
                             .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("private-secret"))));
         }
@@ -83,7 +83,7 @@ class GlobalExceptionHandlerTests {
                 .andExpect(jsonPath("$.status").value(500))
                 .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
                 .andExpect(jsonPath("$.retryable").value(false))
-                .andExpect(jsonPath("$.instance").value("/contract/failure"))
+                .andExpect(jsonPath("$.instance").value(org.hamcrest.Matchers.startsWith("urn:uuid:")))
                 .andExpect(jsonPath("$.traceId").isNotEmpty())
                 .andReturn()
                 .getResponse();
@@ -189,9 +189,83 @@ class GlobalExceptionHandlerTests {
                 .isEqualTo(body.getProperties().get("traceId"));
     }
 
+    @Test
+    void sensitivePathSegmentsAreNotReflectedInTheOccurrenceIdentifier() throws Exception {
+        var response = mvc.perform(get("/contract/secret/private-secret;token=private-secret"))
+                .andExpect(status().isInternalServerError())
+                .andReturn()
+                .getResponse();
+        assertThat(response.getContentAsString()).doesNotContain("private-secret");
+        assertThat(response.getContentAsString()).contains("urn:uuid:" + response.getHeader("X-Trace-Id"));
+    }
+
+    @Test
+    void frameworkServerStatusesRemainMeaningfulButNeverUseInvalidRequest() throws Exception {
+        for (int code : List.of(502, 503)) {
+            controller.failure = code == 503
+                    ? new org.springframework.web.context.request.async.AsyncRequestTimeoutException()
+                    : new org.springframework.web.server.ResponseStatusException(
+                            org.springframework.http.HttpStatus.BAD_GATEWAY, "private-secret");
+            mvc.perform(get("/contract/failure"))
+                    .andExpect(status().is(code))
+                    .andExpect(jsonPath("$.status").value(code))
+                    .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+                    .andExpect(jsonPath("$.retryable").value(false))
+                    .andExpect(content()
+                            .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("private-secret"))));
+        }
+    }
+
+    @Test
+    void customCatalogLoggingUsesTheStableCodeAndNeverCallsToString() {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(ApiProblems.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        ApiProblemType type = new ApiProblemType() {
+            public String code() {
+                return "DOCUMENTS_UNAVAILABLE";
+            }
+
+            public org.springframework.http.HttpStatusCode status() {
+                return org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
+            }
+
+            public String detail() {
+                return "공개 안내";
+            }
+
+            public boolean retryable() {
+                return false;
+            }
+
+            public String toString() {
+                return "private-secret";
+            }
+        };
+        try {
+            ApiProblems.response(
+                    type,
+                    new IllegalStateException("private"),
+                    new ServletWebRequest(new MockHttpServletRequest(), new MockHttpServletResponse()));
+            assertThat(appender.list).hasSize(1);
+            assertThat(appender.list.getFirst().getFormattedMessage())
+                    .contains("code=DOCUMENTS_UNAVAILABLE")
+                    .doesNotContain("private-secret");
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
     @RestController
     static class FailureController {
         RuntimeException failure;
+
+        @GetMapping("/contract/secret/{token}")
+        String sensitivePath() {
+            throw new IllegalStateException("private");
+        }
 
         @GetMapping(value = "/contract/input", produces = MediaType.APPLICATION_JSON_VALUE)
         String input(@RequestParam int limit) {

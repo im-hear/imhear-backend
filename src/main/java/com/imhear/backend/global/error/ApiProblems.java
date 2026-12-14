@@ -35,7 +35,7 @@ public final class ApiProblems {
 
         String traceId = UUID.randomUUID().toString();
         var body = ProblemDetail.forStatusAndDetail(status, code.detail());
-        body.setInstance(URI.create(request.getRequest().getRequestURI()));
+        body.setInstance(URI.create("urn:uuid:" + traceId));
         body.setProperty("code", code.code());
         body.setProperty("traceId", traceId);
         // 공통 경계에서는 작업의 멱등성을 알 수 없으므로 자동 재시도를 허용하지 않는다.
@@ -49,13 +49,13 @@ public final class ApiProblems {
             request.getRequest().setAttribute(RequestDispatcher.ERROR_EXCEPTION, error);
             LOG.error(
                     "api_failure code={} traceId={} exception={}",
-                    code,
+                    code.code(),
                     traceId,
                     error.getClass().getName());
         } else if (status.is5xxServerError()) {
             LOG.warn(
                     "api_failure code={} traceId={} exception={}",
-                    code,
+                    code.code(),
                     traceId,
                     error.getClass().getName());
         }
