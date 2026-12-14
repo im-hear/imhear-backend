@@ -10,7 +10,7 @@
 - 이미 committed된 응답은 다시 쓰지 않는다. 스트림 종료/정리는 기존 스트림 경계가 담당한다.
 - 모든 새 MVC Advice는 중앙 GlobalExceptionHandler를 확장해 분류를 재사용한다. 기존 MarketErrors/QuoteStreamErrors만 호환성 예외다.
 - 오류 변경은 실제 MockMvc resolver 회귀 테스트와 분류 테스트를 추가한다. skip, 상태/코드 검증 제거로 통과시키지 않는다.
-- 새 오류는 ApiErrorCode 또는 도메인 API 카탈로그에 status/code/detail/retry 정책을 함께 정의한다. domain/application에 Spring HTTP 타입을 추가하지 않는다.
+- 새 오류는 ApiErrorCode 또는 도메인 API 카탈로그에 status/code/detail/retry 정책을 함께 정의한다. 도메인 내부의 domain/service/exception에 Spring HTTP 타입을 추가하지 않는다.
 
 필수 명령: JDK 21에서 ./mvnw -B -ntp verify. 여기에는 Spotless, HTTP 오류 계약·DB 분류·구조 검사가 포함된다.
 Security filter의 401/403과 서비스 밖 proxy 오류는 Advice의 범위 밖이다. 실제 기능 도입 시 별도 계약 검사를 추가한다.
@@ -18,3 +18,5 @@ Security filter의 401/403과 서비스 밖 proxy 오류는 Advice의 범위 밖
 구현 절차와 호환성 경계: [Backend 전역 예외처리](docs/engineering/backend-exceptions.md).
 
 공통 오류의 instance는 요청 경로 대신 서버가 생성한 urn:uuid:<traceId>다. 경로 변수·matrix parameter도 공개 오류에 반사하지 않는다.
+
+패키지 배치와 역할 분리는 [Backend 도메인별 계층·영속성 기준](docs/engineering/architecture.md)을 따른다.

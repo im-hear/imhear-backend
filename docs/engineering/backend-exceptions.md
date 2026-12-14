@@ -1,6 +1,6 @@
 # 전역 예외처리 사용 기준
 
-이 문서는 backend 로컬 구현 지침이다. 공통 정책은 [예외처리 기준](error-handling.md), 검증 조건은 [CONSTRAINTS](../../CONSTRAINTS.md)를 따른다.
+이 문서는 backend 로컬 구현 지침이다. 클래스 배치는 [도메인별 계층 구조](architecture.md)를 따른다. 공통 정책은 [예외처리 기준](error-handling.md), 검증 조건은 [CONSTRAINTS](../../CONSTRAINTS.md)를 따른다.
 
 ## 처리 경계
 
@@ -12,7 +12,7 @@ Controller → 도메인별 Advice (명시한 업무 실패)
 
 - GlobalExceptionHandler는 가장 낮은 우선순위의 fallback이다. 기존 MarketErrors와 QuoteStreamErrors는 우선순위 0으로 기존 응답과 스트림 정리를 담당한다.
 - 새 도메인 Advice는 GlobalExceptionHandler를 확장하고 대상 Controller 및 우선순위를 명시한다. 필드별 400만 invalidRequest에서 확장한다. final인 MVC 5xx 분류와 공통 fallback은 재정의하지 않는다.
-- 도메인 예외는 원인을 보존한 RuntimeException이다. domain/application에 HTTP status나 Spring web 타입을 넣지 않는다. HTTP 매핑은 API 카탈로그가 소유한다.
+- 도메인 예외는 원인을 보존한 RuntimeException이다. 각 도메인의 domain/service/exception에는 HTTP status나 Spring web 타입을 넣지 않는다. HTTP 매핑은 API 카탈로그가 소유한다.
 - 알 수 없는 오류를 IllegalArgumentException이라는 이유만으로 400으로 바꾸지 않는다. 사용자 입력이 원인인 경우만 해당 도메인의 검증 실패로 번역한다.
 
 | 경로 | 응답 |
