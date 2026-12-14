@@ -16,6 +16,13 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Check Maven Wrapper bootstrap retries
+        run: sh tools/test-maven-bootstrap.sh
+      - name: Bootstrap Maven Wrapper
+        timeout-minutes: 3
+        run: |
+          chmod +x mvnw
+          sh .mvn/bootstrap-maven.sh
       - name: Prepare isolated documents PostgreSQL
         shell: bash
         run: |
@@ -46,7 +53,6 @@ jobs:
             echo "DOCUMENTS_TEST_READER_USER=documents_reader"
             echo "DOCUMENTS_TEST_READER_PASSWORD=$reader_password"
           } >> "$GITHUB_ENV"
-      - run: chmod +x mvnw
       - run: ./mvnw -B -ntp verify
       - run: docker build -t imhear-backend:ci .
       - name: Remove isolated test database

@@ -106,3 +106,9 @@ CI는 Java 21 Maven 검증과 이미지 빌드를 수행합니다. MySQL·Redis 
 
 2026-12-01 로컬 검증: Java 21 Maven verify, 컨텍스트 테스트 1개, JAR 패키징, Docker 이미지 빌드와 /actuator/health UP 통과.
 GitHub Actions는 설정만 추가했으며 원격 실행 결과는 아직 없습니다.
+
+## CI의 Maven 다운로드 오류
+
+Maven Wrapper 설치 파일을 받지 못하면 컴파일·테스트가 시작되지 않습니다.
+CI와 Docker는 설치 단계만 최대3회 확인하고, 실제 verify는 한 번 실행합니다.
+[원인 확인·재시도 정책·검증](docs/troubleshooting/maven-wrapper-download.md)을 참고하세요.
