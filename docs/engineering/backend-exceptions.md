@@ -30,7 +30,8 @@ DB 분류는 Spring transient/recoverable 타입과 JDBC SQLState를 확인한�
 
 ## 변경 시 검증
 
-1. ApiErrorCode 또는 도메인의 API 오류 카탈로그에 공개 code/status/detail/retry 정책을 작성한다.
+1. ApiProblemType을 구현한 ApiErrorCode 또는 도메인의 API 오류 카탈로그에 공개 code/status/detail/retry 정책을 작성한다.
+   도메인 Advice에서도 ApiProblems.response로 공통 응답/헤더/로그를 재사용한다.
 2. MockMvc의 실제 resolver 경로에서 status, body.status, code, retryable, application/problem+json, no-store, traceId와 프레임워크 헤더를 검증한다.
 3. 의존성 실패는 일시 오류와 문법/권한/미분류 오류를 함께 테스트한다. cause를 보존하고 SQL·원문 예외 메시지·query string이 응답/공통 오류 로그에 없는지 확인한다.
 4. JDK 21로 Maven verify를 실행한다. ErrorHandlingArchitectureTests가 독립 Advice와 Controller 안의 로컬 예외 처리기를 탐지한다. 위반/정상 fixture로 검사 자체도 검증한다.
