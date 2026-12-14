@@ -1,6 +1,7 @@
 package com.imhear.backend.documents.api;
 
 import java.net.URI;
+import java.util.List;
 
 /** OpenAPI representation of the ProblemDetail extensions returned by this API. */
 public record DocumentProblem(
@@ -11,4 +12,7 @@ public record DocumentProblem(
         URI instance,
         String code,
         String traceId,
-        boolean retryable) {}
+        boolean retryable,
+        List<FieldError> fieldErrors) {
+    public record FieldError(String field, String code, String message) {}
+}

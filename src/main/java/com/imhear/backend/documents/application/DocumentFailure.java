@@ -8,25 +8,31 @@ public final class DocumentFailure extends RuntimeException {
     }
 
     private final Reason reason;
+    private final String field;
 
-    private DocumentFailure(Reason reason, Throwable cause) {
+    private DocumentFailure(Reason reason, Throwable cause, String field) {
         super(reason.name(), cause);
         this.reason = reason;
+        this.field = field;
     }
 
     public Reason reason() {
         return reason;
     }
 
-    public static DocumentFailure invalid() {
-        return new DocumentFailure(Reason.INVALID_QUERY, null);
+    public String field() {
+        return field;
+    }
+
+    public static DocumentFailure invalid(String field) {
+        return new DocumentFailure(Reason.INVALID_QUERY, null, field);
     }
 
     public static DocumentFailure unavailable(Throwable cause) {
-        return new DocumentFailure(Reason.UNAVAILABLE, cause);
+        return new DocumentFailure(Reason.UNAVAILABLE, cause, null);
     }
 
     public static DocumentFailure invalidData(Throwable cause) {
-        return new DocumentFailure(Reason.INVALID_DATA, cause);
+        return new DocumentFailure(Reason.INVALID_DATA, cause, null);
     }
 }

@@ -3,14 +3,17 @@ package com.imhear.backend.documents.api;
 import com.imhear.backend.documents.application.DocumentFailure;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.*;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice(assignableTypes = DocumentController.class)
@@ -20,8 +23,11 @@ class DocumentErrors extends ResponseEntityExceptionHandler {
     @ExceptionHandler(DocumentFailure.class)
     ResponseEntity<Object> failure(DocumentFailure error, HttpServletRequest request) {
         return switch (error.reason()) {
-            case INVALID_QUERY -> problem(
-                    400, "INVALID_DOCUMENT_QUERY", "종목 코드와 페이지 크기, 커서를 확인해주세요.", false, request, new HttpHeaders());
+            case INVALID_QUERY -> invalid(
+                    error.field(),
+                    "limit".equals(error.field()) ? "OUT_OF_RANGE" : "INVALID_VALUE",
+                    request,
+                    new HttpHeaders());
             case UNAVAILABLE -> problem(
                     503,
                     "DOCUMENTS_UNAVAILABLE",
@@ -36,20 +42,52 @@ class DocumentErrors extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> unexpected(Exception error, HttpServletRequest request) {
-        return problem(500, "INTERNAL_ERROR", "요청을 처리하지 못했어요. 잠시 후 다시 확인해주세요.", false, request, new HttpHeaders());
+        var response =
+                problem(500, "INTERNAL_ERROR", "요청을 처리하지 못했어요. 잠시 후 다시 확인해주세요.", false, request, new HttpHeaders());
+        var body = (ProblemDetail) response.getBody();
+        // Class names aid diagnosis without logging exception messages containing SQL or provider data.
+        LOG.error(
+                "Unexpected document failure traceId={} exceptionType={}",
+                body.getProperties().get("traceId"),
+                error.getClass().getName());
+        return response;
     }
 
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(
             Exception error, Object body, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-        boolean invalid = status.value() == 400;
-        return problem(
-                status.value(),
-                invalid ? "INVALID_DOCUMENT_QUERY" : "INVALID_REQUEST",
-                invalid ? "종목 코드와 페이지 크기, 커서를 확인해주세요." : "요청 형식을 확인해주세요.",
-                false,
-                ((ServletWebRequest) request).getRequest(),
-                headers);
+        var servlet = ((ServletWebRequest) request).getRequest();
+        if (status.value() == 400) {
+            String field = "request";
+            String code = "INVALID_VALUE";
+            if (error instanceof MissingServletRequestParameterException missing) {
+                field = missing.getParameterName();
+                code = "REQUIRED";
+            } else if (error instanceof MethodArgumentTypeMismatchException mismatch) {
+                field = mismatch.getName();
+            }
+            return invalid(field, code, servlet, headers);
+        }
+        return problem(status.value(), "INVALID_REQUEST", "요청 형식을 확인해주세요.", false, servlet, headers);
+    }
+
+    private ResponseEntity<Object> invalid(String field, String code, HttpServletRequest request, HttpHeaders headers) {
+        String safeField =
+                switch (field) {
+                    case "symbol", "limit", "cursor" -> field;
+                    default -> "request";
+                };
+        String message =
+                switch (safeField) {
+                    case "symbol" -> "6자리 종목 코드를 입력해주세요.";
+                    case "limit" -> "페이지 크기는 1부터 100까지 입력해주세요.";
+                    case "cursor" -> "같은 종목·API의 이전 응답 커서를 사용해주세요.";
+                    default -> "요청 형식을 확인해주세요.";
+                };
+        var response = problem(400, "INVALID_DOCUMENT_QUERY", "종목 코드와 페이지 크기, 커서를 확인해주세요.", false, request, headers);
+        ((ProblemDetail) response.getBody())
+                .setProperty("fieldErrors", List.of(new DocumentProblem.FieldError(safeField, code, message)));
+        return response;
     }
 
     ResponseEntity<Object> problem(
@@ -70,10 +108,7 @@ class DocumentErrors extends ResponseEntityExceptionHandler {
         headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
         headers.setCacheControl("no-store");
         headers.set("X-Trace-Id", traceId);
-        if (status >= 500) {
-            // Do not log provider payloads, JDBC connection details or SQL parameters.
-            LOG.warn("Document request failed code={} traceId={}", code, traceId);
-        }
+        if (status == 503) LOG.warn("Document request failed code={} traceId={}", code, traceId);
         return new ResponseEntity<>(problem, headers, HttpStatusCode.valueOf(status));
     }
 }

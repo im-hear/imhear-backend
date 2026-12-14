@@ -77,14 +77,21 @@ class DocumentApiTests {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("code").value("INVALID_DOCUMENT_QUERY"))
+                .andExpect(jsonPath("fieldErrors[0].field").value("symbol"))
+                .andExpect(jsonPath("fieldErrors[0].code").value("REQUIRED"))
                 .andExpect(jsonPath("instance").value("/api/v1/news"))
                 .andExpect(jsonPath("traceId").exists());
         mvc.perform(get("/api/v1/news").param("symbol", "005930").param("limit", "101"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("fieldErrors[0].field").value("limit"));
         mvc.perform(get("/api/v1/disclosures").param("symbol", "005930").param("cursor", "invalid!"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("fieldErrors[0].field").value("cursor"))
+                .andExpect(content().string(not(containsString("invalid!"))));
         mvc.perform(get("/api/v1/news").param("symbol", "005930").param("limit", "not-an-int"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("fieldErrors[0].field").value("limit"))
+                .andExpect(jsonPath("fieldErrors[0].code").value("INVALID_VALUE"));
         verifyNoInteractions(store);
     }
 
@@ -122,6 +129,8 @@ class DocumentApiTests {
         mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("paths['/api/v1/news'].get.summary").value("종목 뉴스 조회"))
+                .andExpect(jsonPath("components.schemas.DocumentProblem.properties.fieldErrors")
+                        .exists())
                 .andExpect(jsonPath("paths['/api/v1/disclosures'].get.responses['503']")
                         .exists());
     }

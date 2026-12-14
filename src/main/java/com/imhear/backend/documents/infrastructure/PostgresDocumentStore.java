@@ -36,7 +36,7 @@ public final class PostgresDocumentStore implements DocumentStore {
                 m.search_query,s.collected_at AS summary_observed_at,
                 s.payload->>'contentHash' AS summary_content_hash
               FROM naver_news_symbols m
-              LEFT JOIN naver_news_search_snapshots s ON s.document_id=m.document_id
+              JOIN naver_news_search_snapshots s ON s.document_id=m.document_id
                 AND s.symbol=m.symbol AND s.query_hash=m.query_hash
               WHERE m.document_id=d.document_id AND m.symbol=:symbol
               ORDER BY s.collected_at DESC NULLS LAST,m.query_hash DESC LIMIT 1

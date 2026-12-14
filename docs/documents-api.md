@@ -64,7 +64,8 @@ symbol은 숫자·대문자로 구성한 6자리 KRX 코드입니다. limit은 1
 | 500 | INTERNAL_ERROR | false | 예상하지 못한 내부 오류 |
 
 뉴스·공시 컨트롤러의 오류는 `application/problem+json`에 type/title/status/detail/instance와
-code/traceId/retryable을 담습니다. X-Trace-Id 헤더와 traceId가 같고 Cache-Control은 no-store입니다.
+code/traceId/retryable을 담습니다. 400에는 fieldErrors의 field/code/message를 추가하며
+누락은 REQUIRED, 타입·형식 오류는 INVALID_VALUE, limit 범위 오류는 OUT_OF_RANGE로 구분합니다. X-Trace-Id 헤더와 traceId가 같고 Cache-Control은 no-store입니다.
 SQL·연결 비밀번호·원천 응답을 에러에 노출하지 않습니다. 기존 시세 API의 오류 형식은 유지합니다.
 
 ## 저장소 연결

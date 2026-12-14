@@ -7,8 +7,11 @@ public record DocumentQuery(Kind kind, String symbol, int limit, DocumentCursor 
     }
 
     public static DocumentQuery parse(Kind kind, String symbol, int limit, String token) {
-        if (symbol == null || !symbol.matches("[0-9A-Z]{6}") || limit < 1 || limit > 100) {
-            throw DocumentFailure.invalid();
+        if (symbol == null || !symbol.matches("[0-9A-Z]{6}")) {
+            throw DocumentFailure.invalid("symbol");
+        }
+        if (limit < 1 || limit > 100) {
+            throw DocumentFailure.invalid("limit");
         }
         return new DocumentQuery(
                 kind, symbol, limit, token == null ? null : DocumentCursor.decode(kind, symbol, token));

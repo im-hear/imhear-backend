@@ -52,6 +52,9 @@ class PostgresDocumentStoreTests {
         assertEquals("second", a.searchQuery());
         assertEquals("provider-search-snippet", a.summaryType());
         assertNull(rows.getFirst().summary());
+        assertNull(rows.getFirst().searchQuery());
+        assertNull(rows.getFirst().summaryObservedAt());
+        assertNull(rows.getFirst().summaryContentHash());
         assertEquals("Company A", a.companyName());
     }
 

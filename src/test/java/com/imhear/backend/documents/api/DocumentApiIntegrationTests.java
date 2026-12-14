@@ -1,6 +1,6 @@
 package com.imhear.backend.documents.api;
 
-import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -44,6 +44,26 @@ class DocumentApiIntegrationTests {
     @AfterAll
     static void cleanup() throws Exception {
         FIXTURE.close();
+    }
+
+    @Test
+    void malformedSourceUrlIsNotExposedOrRetried() throws Exception {
+        try (var update = FIXTURE.owner()
+                .prepareStatement("UPDATE naver_news_documents SET original_url=? WHERE document_id=?")) {
+            update.setString(1, "javascript:private-fixture-token");
+            update.setString(2, "a".repeat(64));
+            update.executeUpdate();
+            try {
+                mvc.perform(get("/api/v1/news").param("symbol", "005930"))
+                        .andExpect(status().isServiceUnavailable())
+                        .andExpect(jsonPath("code").value("DOCUMENT_DATA_INVALID"))
+                        .andExpect(jsonPath("retryable").value(false))
+                        .andExpect(content().string(not(containsString("private-fixture-token"))));
+            } finally {
+                update.setString(1, "https://example.test/" + "a".repeat(64));
+                update.executeUpdate();
+            }
+        }
     }
 
     @Test

@@ -28,7 +28,7 @@ jobs:
             -e POSTGRES_DB=imhear_documents_test -e POSTGRES_USER=documents_ci \
             -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17.12
           for attempt in {1..30}; do
-            if docker exec imhear-documents-ci pg_isready -U documents_ci -d imhear_documents_test; then
+            if docker exec imhear-documents-ci pg_isready -h 127.0.0.1 -U documents_ci -d imhear_documents_test; then
               break
             fi
             sleep 1
