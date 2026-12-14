@@ -1,7 +1,7 @@
 # imhear-backend
 
 Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 백엔드입니다.
-파이프라인의 현재가·분봉 조회 API, Swagger UI와 Actuator health를 제공합니다.
+파이프라인의 현재가·분봉과 PostgreSQL 종목 뉴스·공시 조회 API, Swagger UI와 Actuator health를 제공합니다.
 기본 실행은 저장소 연결을 끈 상태이며 시세 API가 503을 반환합니다. [시세 API·실행 계약](docs/market-api.md)을 확인하세요.
 
 ## 준비
@@ -52,6 +52,12 @@ Swagger의 `Try it out` → `Execute`로 요청할 수 있습니다. 기본 실�
 키움 DATA 연결과 DB 복구 스냅샷은 [키움 조회 계약](docs/market-api.md#키움-조회와-db-복구-스냅샷-16)을 확인합니다.
 실제 KIS 조회 결과를 보려면 [REST 데이터 연결 절차](docs/market-api.md#실제-kis-rest-데이터로-로컬-실행)를 따릅니다.
 문서는 `local` 프로필에서 기본 활성화하며, 다른 프로필에서는 `API_DOCS_ENABLED=true`일 때만 활성화합니다.
+
+## 뉴스·공시 조회
+
+`GET /api/v1/news?symbol=005930`, `GET /api/v1/disclosures?symbol=005930`을 제공합니다.
+SELECT 전용 PostgreSQL 연결, 커서 페이지, 검색 설명·공시 날짜 정밀도와 오류 계약은
+[뉴스·공시 API·로컬 실행](docs/documents-api.md)을 확인하세요. 기본 실행에서는 이 API도 503을 반환합니다.
 
 ## 코드 포맷과 주석
 

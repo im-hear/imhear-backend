@@ -1,0 +1,139 @@
+# 종목 뉴스·공시 조회 API · #26
+
+Spring은 DATA가 PostgreSQL에 적재한 자료를 SELECT 전용 계정으로 읽습니다.
+수집기, 원본 파일 다운로드, 본문·AI 요약 생성, 알림 발송은 이 API의 범위에 포함하지 않습니다.
+
+## 요청
+
+| 경로 | 필수 | 선택 |
+| --- | --- | --- |
+| `GET /api/v1/news` | `symbol=005930` | `limit=20&cursor=...` |
+| `GET /api/v1/disclosures` | `symbol=005930` | `limit=20&cursor=...` |
+
+symbol은 숫자·대문자로 구성한 6자리 KRX 코드입니다. limit은 1~100, 기본 20입니다.
+뉴스는 게시 시각·기사 ID, 공시는 접수일·접수번호 내림차순입니다.
+날짜가 같아도 ID로 순서를 결정합니다. 서버는 limit+1건만 조회하며 전체 개수는 세지 않습니다.
+
+응답 공통 형식:
+
+```json
+{
+  "symbol": "005930",
+  "items": [],
+  "nextCursor": null,
+  "hasNext": false
+}
+```
+
+자료가 없으면 위와 같이 200을 반환합니다. 다음 페이지는 같은 API·symbol에 nextCursor를 그대로 보냅니다.
+커서는 버전·종류·종목·정렬키를 담은 길이 제한 Base64URL입니다. 다른 종목이나 API에 재사용하면 400입니다.
+페이지 사이 원천 정정·삭제까지 고정하는 스냅샷은 아닙니다. 클라이언트는 ID로 병합하고 새로고침 시 첫 페이지부터 읽습니다.
+
+## 항목과 원천 정밀도
+
+| 공통 항목 | 의미 |
+| --- | --- |
+| id | 뉴스 `naver-news:<64자리 document_id>`, 공시 `dart:<14자리 접수번호>` |
+| symbol, companyName, title | 요청 종목, 기업명, 제목. 기업명이 없는 자료는 null |
+| collectedAt | 기사 공통 메타데이터 또는 공시의 마지막 수집 시각, UTC ISO 8601 |
+| source | 뉴스 `naver-api-hub`, 공시 `opendart`. 언론사를 추측하지 않음 |
+| originalUrl | 기사 원문 또는 DART 접수번호별 공시 보기 링크 |
+| revision | DATA가 관리하는 현재 문서 버전 |
+
+뉴스에는 `publishedAt`(공급자 게시 시각), `providerUrl`, `contentHash`가 있습니다.
+`summary`는 **요청 종목의 검색 결과 설명**이며 `summaryType="provider-search-snippet"`입니다.
+기사 본문이나 AI가 생성한 요약으로 표시하지 않습니다.
+동일 기사에 여러 검색어가 연결되면 해당 종목에서 가장 최근 관측한 스냅샷을 대표로 선택합니다.
+관측 시각도 같으면 query_hash 내림차순으로 결정합니다. 다른 종목의 검색 설명을 빌려오지 않습니다.
+
+`searchQuery`는 대표 검색어, `summaryObservedAt`·`summaryContentHash`는 그 검색 스냅샷의 시각·기사 공통 해시입니다.
+최신 공통 메타와 검색 스냅샷은 서로 갱신 시점이 다를 수 있어 두 해시·시각을 분리합니다.
+스냅샷이 없는 이전 자료는 summary와 관련 필드를 null로 반환합니다.
+
+공시는 `receiptNo`, `corpCode`, `publishedDate`를 추가로 반환합니다.
+접수일은 `YYYY-MM-DD` 날짜이므로 publishedAt이나 임의의 자정 시각을 만들지 않습니다.
+이 목록 응답에는 공시 원본 파일·본문이 없습니다. originalUrl로 DART 문서를 확인합니다.
+
+## 실패 응답
+
+| HTTP | code | retryable | 의미 |
+| --- | --- | --- | --- |
+| 400 | INVALID_DOCUMENT_QUERY | false | 누락·잘못된 symbol/limit/cursor |
+| 503 | DOCUMENTS_UNAVAILABLE | true | DB 비활성·권한·연결·쿼리 장애 |
+| 503 | DOCUMENT_DATA_INVALID | false | 잘못된 URL·시각 등 저장 자료 점검 필요 |
+| 500 | INTERNAL_ERROR | false | 예상하지 못한 내부 오류 |
+
+뉴스·공시 컨트롤러의 오류는 `application/problem+json`에 type/title/status/detail/instance와
+code/traceId/retryable을 담습니다. X-Trace-Id 헤더와 traceId가 같고 Cache-Control은 no-store입니다.
+SQL·연결 비밀번호·원천 응답을 에러에 노출하지 않습니다. 기존 시세 API의 오류 형식은 유지합니다.
+
+## 저장소 연결
+
+MySQL 시세 연결과 독립된 최대 4개(설정 범위 1~8)의 Hikari 풀을 사용합니다.
+연결 대기·쿼리 제한은 각각 3초이며 JDBC 연결·소켓 제한도 적용합니다.
+저장소 미설정은 앱·Swagger 기동을 막지 않으며 정상 조회 요청만 503입니다.
+
+`config/documents.env.example` 또는 `.env.example`을 참고해 추적되지 않는 로컬 설정을 만듭니다.
+
+```dotenv
+DOCUMENTS_STORE_ENABLED=true
+DOCUMENTS_DB_URL=jdbc:postgresql://127.0.0.1:15432/imhear_documents?sslmode=disable
+DOCUMENTS_DB_USER=
+DOCUMENTS_DB_PASSWORD=
+DOCUMENTS_POOL_SIZE=4
+```
+
+이 URL은 로컬 Docker용입니다. 원격 DB는 네트워크 접근을 제한하고 서버 인증서를 검증하는
+`sslmode=verify-full`과 해당 CA 설정을 사용합니다. 계정·비밀번호는 로컬 파일/배포 secret으로만 주입합니다.
+
+관리자가 한 번 `config/document-reader.sql`의 database/reader_role/reader_password psql 변수를
+안전한 secret 주입으로 지정해 실행합니다. 수집기 소유자나 DB 관리자를 Spring 계정으로 쓰지 않습니다.
+허용 대상은 public의 다음 다섯 테이블에 대한 SELECT와 스키마 USAGE뿐입니다.
+
+- naver_news_documents / naver_news_symbols / naver_news_search_snapshots
+- dart_disclosures / dart_corporations
+
+Spring에서 테이블·인덱스를 생성하거나 Outbox·수집 상태를 수정하지 않습니다.
+권한 제한과 별도로 풀의 readOnly·default_transaction_read_only도 사용합니다.
+새 문서 테이블·인덱스의 마이그레이션 책임은 DATA에 있습니다.
+
+### PowerShell 실행
+
+Spring은 dotenv를 자동으로 읽지 않습니다. 위 키만 담은 `.env.documents.local`을 프로세스 환경에 주입합니다.
+
+```powershell
+Get-Content .env.documents.local | Where-Object { $_ -match '^[A-Z_]+=' } | ForEach-Object {
+    $entry = $_ -split '=', 2
+    [Environment]::SetEnvironmentVariable($entry[0], $entry[1], 'Process')
+}
+.\mvnw.cmd spring-boot:run
+```
+
+Swagger `http://127.0.0.1:8080/swagger-ui/index.html`의 **뉴스·공시** 태그에서
+symbol 005930으로 Try it out을 실행합니다. API_DOCS_ENABLED는 local에서 기본 true이고 배포 환경에서는 별도 설정합니다.
+
+Docker에서는 `docker compose --env-file .env.documents.local up --build -d`로 주입하며,
+호스트의 PostgreSQL을 쓰면 DOCUMENTS_DB_URL 호스트를 `host.docker.internal`로 바꿉니다.
+
+## 검증
+
+`./mvnw -B -ntp verify`는 DB 없이 입력·커서·페이지·오류·Swagger 계약을 검사합니다.
+실제 PostgreSQL 테스트는 다음 환경 변수를 주입하고 같은 명령을 실행합니다.
+
+| 환경 변수 | 용도 |
+| --- | --- |
+| DOCUMENTS_INTEGRATION=true | 실제 DB 테스트 활성화 |
+| DOCUMENTS_TEST_URL | 반드시 이름이 _test로 끝나는 격리 DB의 JDBC URL |
+| DOCUMENTS_TEST_OWNER_USER / PASSWORD | 테스트 스키마 생성·정리 전용 계정 |
+| DOCUMENTS_TEST_READER_USER / PASSWORD | 별도 LOGIN 역할, 생성/쓰기/관리자 권한 없음 |
+
+테스트가 임의 이름의 자기 스키마만 생성·삭제합니다. 실제 자료의 public 스키마에는 쓰지 않습니다.
+다중 검색어/종목의 요약 분리, 동률 커서, 공시 날짜, HTTP 연결, 읽기 역할의 쓰기·비공개 테이블 접근 거부를 확인합니다.
+CI는 임의 자격 증명의 일회용 PostgreSQL 17.12를 생성해 이 검사를 실행한 후 정리합니다.
+운영 비밀값이나 별도 GitHub secret 등록이 필요하지 않습니다.
+
+`DocumentQueryPerformanceTests`는 합성 뉴스 2만·공시 2만건/100종목에서 한 페이지당 SQL 1회,
+limit 20, 첫 페이지와 다음 페이지의 p50/p95 및 EXPLAIN ANALYZE/BUFFERS를 기록합니다.
+동시성 1의 서비스+JDBC 측정이며 HTTP 처리량·동시 부하 결과로 해석하지 않습니다.
+공유 CI 머신의 순간 부하로 실패시키지 않고 실제 측정값과 200ms 목표를 보고서에서 비교합니다.
+결과는 `var/document-performance.txt`, 확인한 로컬 결과는 [성능 기록](evidence/documents-api-performance.txt)에 있습니다.

@@ -16,6 +16,39 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Prepare isolated documents PostgreSQL
+        shell: bash
+        run: |
+          owner_password=$(openssl rand -hex 24)
+          reader_password=$(openssl rand -hex 24)
+          echo "::add-mask::$owner_password"
+          echo "::add-mask::$reader_password"
+          export POSTGRES_PASSWORD="$owner_password"
+          docker run -d --name imhear-documents-ci \
+            -e POSTGRES_DB=imhear_documents_test -e POSTGRES_USER=documents_ci \
+            -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17.12
+          for attempt in {1..30}; do
+            if docker exec imhear-documents-ci pg_isready -U documents_ci -d imhear_documents_test; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec -i imhear-documents-ci psql -X -v ON_ERROR_STOP=1 \
+            -U documents_ci -d imhear_documents_test -v reader_password="$reader_password" <<'SQL'
+          CREATE ROLE documents_reader LOGIN PASSWORD :'reader_password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+          SQL
+          {
+            echo "DOCUMENTS_INTEGRATION=true"
+            echo "DOCUMENTS_TEST_URL=jdbc:postgresql://127.0.0.1:5432/imhear_documents_test"
+            echo "DOCUMENTS_TEST_OWNER_USER=documents_ci"
+            echo "DOCUMENTS_TEST_OWNER_PASSWORD=$owner_password"
+            echo "DOCUMENTS_TEST_READER_USER=documents_reader"
+            echo "DOCUMENTS_TEST_READER_PASSWORD=$reader_password"
+          } >> "$GITHUB_ENV"
       - run: chmod +x mvnw
       - run: ./mvnw -B -ntp verify
       - run: docker build -t imhear-backend:ci .
+      - name: Remove isolated test database
+        if: always()
+        run: docker rm -f imhear-documents-ci || true

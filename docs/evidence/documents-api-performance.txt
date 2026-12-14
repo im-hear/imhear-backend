@@ -1,0 +1,163 @@
+Validation: 2026-12-14 KST, Java21 Windows, PostgreSQL17.12 Docker on localhost15432.
+Base a96626b has no documents endpoints; latency comparison is against a 200ms query budget.
+Measured implementation 0761ed6 + routing fix (query code unchanged), shared local Docker.
+No HTTP/concurrent-load/CPU/RSS claim. Full EXPLAIN follows for repeatability.
+
+PostgreSQL synthetic data: 20,000 news + 20,000 disclosures; 100 symbols
+Service + JDBC, sequential concurrency=1, limit=20, 5 warmups + 20 samples per query; not HTTP throughput.
+news-first: p50=12.634ms p95=15.739ms max=16.831ms errors=0/20 rows=20 queries=1 target_p95=200ms
+Nested Loop Left Join  (cost=94.66..1873.82 rows=21 width=876) (actual time=10.312..10.686 rows=21 loops=1)
+  Buffers: shared hit=6214
+  ->  Nested Loop Left Join  (cost=86.48..1865.27 rows=21 width=387) (actual time=10.284..10.625 rows=21 loops=1)
+        Buffers: shared hit=6213
+        ->  Limit  (cost=69.59..1509.74 rows=21 width=275) (actual time=10.217..10.224 rows=21 loops=1)
+              Buffers: shared hit=6024
+              ->  Incremental Sort  (cost=69.59..13785.29 rows=200 width=275) (actual time=10.215..10.219 rows=21 loops=1)
+                    Sort Key: d.published_at DESC, d.document_id DESC
+                    Presorted Key: d.published_at
+                    Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 35kB  Peak Memory: 35kB
+                    Buffers: shared hit=6024
+                    ->  Nested Loop Semi Join  (cost=0.70..13776.29 rows=200 width=275) (actual time=0.113..10.115 rows=22 loops=1)
+                          Buffers: shared hit=6024
+                          ->  Index Scan Backward using naver_news_date on naver_news_documents d  (cost=0.29..1488.29 rows=20000 width=267) (actual time=0.026..0.702 rows=1968 loops=1)
+                                Buffers: shared hit=98
+                          ->  Index Only Scan using naver_news_symbols_pkey on naver_news_symbols m  (cost=0.41..0.61 rows=1 width=65) (actual time=0.004..0.004 rows=0 loops=1968)
+                                Index Cond: ((document_id = d.document_id) AND (symbol = '000000'::bpchar))
+                                Heap Fetches: 22
+                                Buffers: shared hit=5926
+        ->  Limit  (cost=16.89..16.90 rows=1 width=185) (actual time=0.018..0.018 rows=1 loops=21)
+              Buffers: shared hit=189
+              ->  Sort  (cost=16.89..16.90 rows=1 width=185) (actual time=0.018..0.018 rows=1 loops=21)
+                    Sort Key: s.collected_at DESC NULLS LAST, m_1.query_hash DESC
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=189
+                    ->  Nested Loop Left Join  (cost=0.82..16.88 rows=1 width=185) (actual time=0.016..0.016 rows=1 loops=21)
+                          Join Filter: (s.query_hash = m_1.query_hash)
+                          Buffers: shared hit=189
+                          ->  Index Scan Backward using naver_news_symbols_pkey on naver_news_symbols m_1  (cost=0.41..8.43 rows=1 width=153) (actual time=0.006..0.006 rows=1 loops=21)
+                                Index Cond: ((document_id = d.document_id) AND (symbol = '000000'::bpchar))
+                                Buffers: shared hit=105
+                          ->  Index Scan using naver_news_search_snapshots_pkey on naver_news_search_snapshots s  (cost=0.41..8.43 rows=1 width=309) (actual time=0.007..0.007 rows=1 loops=21)
+                                Index Cond: ((document_id = d.document_id) AND (symbol = '000000'::bpchar))
+                                Buffers: shared hit=84
+  ->  Materialize  (cost=8.17..8.19 rows=1 width=516) (actual time=0.001..0.001 rows=0 loops=21)
+        Buffers: shared hit=1
+        ->  Subquery Scan on company  (cost=8.17..8.19 rows=1 width=516) (actual time=0.015..0.016 rows=0 loops=1)
+              Buffers: shared hit=1
+              ->  Limit  (cost=8.17..8.18 rows=1 width=556) (actual time=0.014..0.015 rows=0 loops=1)
+                    Buffers: shared hit=1
+                    ->  Sort  (cost=8.17..8.18 rows=1 width=556) (actual time=0.014..0.014 rows=0 loops=1)
+                          Sort Key: dart_corporations.modified_on DESC, dart_corporations.corp_code DESC
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=1
+                          ->  Index Scan using dart_corporation_symbol on dart_corporations  (cost=0.14..8.16 rows=1 width=556) (actual time=0.009..0.009 rows=0 loops=1)
+                                Index Cond: (stock_code = '000000'::bpchar)
+                                Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=32
+Planning Time: 0.728 ms
+Execution Time: 10.787 ms
+news-next: p50=11.685ms p95=15.879ms max=19.344ms errors=0/20 rows=20 queries=1 target_p95=200ms
+Nested Loop Left Join  (cost=97.20..1928.71 rows=21 width=876) (actual time=7.130..7.409 rows=21 loops=1)
+  Buffers: shared hit=6467
+  ->  Nested Loop Left Join  (cost=89.02..1920.15 rows=21 width=387) (actual time=7.078..7.337 rows=21 loops=1)
+        Buffers: shared hit=6466
+        ->  Limit  (cost=72.13..1564.62 rows=21 width=275) (actual time=6.993..6.998 rows=21 loops=1)
+              Buffers: shared hit=6277
+              ->  Incremental Sort  (cost=72.13..13007.04 rows=182 width=275) (actual time=6.991..6.995 rows=21 loops=1)
+                    Sort Key: d.published_at DESC, d.document_id DESC
+                    Presorted Key: d.published_at
+                    Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 35kB  Peak Memory: 35kB
+                    Buffers: shared hit=6277
+                    ->  Nested Loop Semi Join  (cost=0.70..12998.85 rows=182 width=275) (actual time=0.901..6.882 rows=22 loops=1)
+                          Buffers: shared hit=6277
+                          ->  Index Scan Backward using naver_news_date on naver_news_documents d  (cost=0.29..1491.70 rows=18195 width=267) (actual time=0.327..0.925 rows=2051 loops=1)
+                                Index Cond: (published_at <= '2026-12-14 08:29:55+09'::timestamp with time zone)
+                                Filter: (ROW(published_at, document_id) < ROW('2026-12-14 08:29:55+09'::timestamp with time zone, '7ffd85d93a3e4de5c490d304ccd9f8647ffd85d93a3e4de5c490d304ccd9f864'::bpchar))
+                                Rows Removed by Filter: 1
+                                Buffers: shared hit=102
+                          ->  Index Only Scan using naver_news_symbols_pkey on naver_news_symbols m  (cost=0.41..0.63 rows=1 width=65) (actual time=0.003..0.003 rows=0 loops=2051)
+                                Index Cond: ((document_id = d.document_id) AND (symbol = '000000'::bpchar))
+                                Heap Fetches: 22
+                                Buffers: shared hit=6175
+        ->  Limit  (cost=16.89..16.90 rows=1 width=185) (actual time=0.015..0.015 rows=1 loops=21)
+              Buffers: shared hit=189
+              ->  Sort  (cost=16.89..16.90 rows=1 width=185) (actual time=0.015..0.015 rows=1 loops=21)
+                    Sort Key: s.collected_at DESC NULLS LAST, m_1.query_hash DESC
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=189
+                    ->  Nested Loop Left Join  (cost=0.82..16.88 rows=1 width=185) (actual time=0.013..0.014 rows=1 loops=21)
+                          Join Filter: (s.query_hash = m_1.query_hash)
+                          Buffers: shared hit=189
+                          ->  Index Scan Backward using naver_news_symbols_pkey on naver_news_symbols m_1  (cost=0.41..8.43 rows=1 width=153) (actual time=0.004..0.005 rows=1 loops=21)
+                                Index Cond: ((document_id = d.document_id) AND (symbol = '000000'::bpchar))
+                                Buffers: shared hit=105
+                          ->  Index Scan using naver_news_search_snapshots_pkey on naver_news_search_snapshots s  (cost=0.41..8.43 rows=1 width=309) (actual time=0.007..0.007 rows=1 loops=21)
+                                Index Cond: ((document_id = d.document_id) AND (symbol = '000000'::bpchar))
+                                Buffers: shared hit=84
+  ->  Materialize  (cost=8.17..8.19 rows=1 width=516) (actual time=0.002..0.002 rows=0 loops=21)
+        Buffers: shared hit=1
+        ->  Subquery Scan on company  (cost=8.17..8.19 rows=1 width=516) (actual time=0.034..0.034 rows=0 loops=1)
+              Buffers: shared hit=1
+              ->  Limit  (cost=8.17..8.18 rows=1 width=556) (actual time=0.033..0.033 rows=0 loops=1)
+                    Buffers: shared hit=1
+                    ->  Sort  (cost=8.17..8.18 rows=1 width=556) (actual time=0.033..0.033 rows=0 loops=1)
+                          Sort Key: dart_corporations.modified_on DESC, dart_corporations.corp_code DESC
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=1
+                          ->  Index Scan using dart_corporation_symbol on dart_corporations  (cost=0.14..8.16 rows=1 width=556) (actual time=0.016..0.016 rows=0 loops=1)
+                                Index Cond: (stock_code = '000000'::bpchar)
+                                Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=32
+Planning Time: 1.134 ms
+Execution Time: 9.396 ms
+disclosures-first: p50=1.983ms p95=2.319ms max=2.565ms errors=0/20 rows=20 queries=1 target_p95=200ms
+Limit  (cost=23.53..94.18 rows=21 width=105) (actual time=0.282..0.285 rows=21 loops=1)
+  Buffers: shared hit=71
+  ->  Incremental Sort  (cost=23.53..696.31 rows=200 width=105) (actual time=0.281..0.282 rows=21 loops=1)
+        Sort Key: d.receipt_date DESC, d.receipt_no DESC
+        Presorted Key: d.receipt_date
+        Full-sort Groups: 1  Sort Method: top-N heapsort  Average Memory: 27kB  Peak Memory: 27kB
+        Pre-sorted Groups: 1  Sort Method: quicksort  Average Memory: 27kB  Peak Memory: 27kB
+        Buffers: shared hit=71
+        ->  Nested Loop Left Join  (cost=0.44..690.48 rows=200 width=105) (actual time=0.051..0.198 rows=67 loops=1)
+              Buffers: shared hit=71
+              ->  Index Scan Backward using dart_symbol_date on dart_disclosures d  (cost=0.29..683.71 rows=200 width=108) (actual time=0.033..0.130 rows=67 loops=1)
+                    Index Cond: (stock_code = '000000'::bpchar)
+                    Buffers: shared hit=69
+              ->  Memoize  (cost=0.15..0.41 rows=1 width=552) (actual time=0.000..0.000 rows=1 loops=67)
+                    Cache Key: d.corp_code
+                    Cache Mode: logical
+                    Hits: 66  Misses: 1  Evictions: 0  Overflows: 0  Memory Usage: 1kB
+                    Buffers: shared hit=2
+                    ->  Index Scan using dart_corporations_pkey on dart_corporations c  (cost=0.14..0.40 rows=1 width=552) (actual time=0.005..0.005 rows=1 loops=1)
+                          Index Cond: (corp_code = d.corp_code)
+                          Buffers: shared hit=2
+Planning Time: 0.145 ms
+Execution Time: 0.314 ms
+disclosures-next: p50=2.231ms p95=2.497ms max=2.898ms errors=0/20 rows=20 queries=1 target_p95=200ms
+Limit  (cost=23.57..96.89 rows=21 width=105) (actual time=0.184..0.187 rows=21 loops=1)
+  Buffers: shared hit=71
+  ->  Incremental Sort  (cost=23.57..697.40 rows=193 width=105) (actual time=0.183..0.185 rows=21 loops=1)
+        Sort Key: d.receipt_date DESC, d.receipt_no DESC
+        Presorted Key: d.receipt_date
+        Full-sort Groups: 1  Sort Method: top-N heapsort  Average Memory: 27kB  Peak Memory: 27kB
+        Buffers: shared hit=71
+        ->  Nested Loop Left Join  (cost=0.44..691.80 rows=193 width=105) (actual time=0.065..0.145 rows=47 loops=1)
+              Buffers: shared hit=71
+              ->  Index Scan Backward using dart_symbol_date on dart_disclosures d  (cost=0.29..685.21 rows=193 width=108) (actual time=0.053..0.103 rows=47 loops=1)
+                    Index Cond: ((stock_code = '000000'::bpchar) AND (receipt_date <= '2026-12-14'::date))
+                    Filter: (ROW(receipt_date, receipt_no) < ROW('2026-12-14'::date, '00000000014100'::bpchar))
+                    Rows Removed by Filter: 20
+                    Buffers: shared hit=69
+              ->  Memoize  (cost=0.15..0.42 rows=1 width=552) (actual time=0.000..0.000 rows=1 loops=47)
+                    Cache Key: d.corp_code
+                    Cache Mode: logical
+                    Hits: 46  Misses: 1  Evictions: 0  Overflows: 0  Memory Usage: 1kB
+                    Buffers: shared hit=2
+                    ->  Index Scan using dart_corporations_pkey on dart_corporations c  (cost=0.14..0.41 rows=1 width=552) (actual time=0.004..0.004 rows=1 loops=1)
+                          Index Cond: (corp_code = d.corp_code)
+                          Buffers: shared hit=2
+Planning Time: 0.131 ms
+Execution Time: 0.210 ms
