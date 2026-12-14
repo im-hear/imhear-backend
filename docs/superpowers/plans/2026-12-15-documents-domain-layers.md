@@ -2,7 +2,7 @@
 
 **Goal:** documents의 Controller/Service/Repository/DTO 책임을 분리하고 기존 API를 유지한다.
 **Spec:** GitHub #29, 사용자가 첨부한 계층 구조 블로그 설명 및 #26의 기존 API 계약.
-**Architecture:** documents/controller, service, repository, dto, query, exception, config. shared/api는 도메인 공통 HTTP 경계다.
+**Architecture:** domain/documents/controller, service, repository, dto, domain, exception, config. global/error는 도메인 공통 HTTP 경계다.
 **Global constraints:** git blame HEAD 기준 documents 14개 Java 파일은 모두 Lee Jong Hyuck 작성이다. market는 혼합 작성이므로 패키지 이동/메서드 변경을 하지 않는다. 기존 SQL, URL, JSON, 날짜/커서/검색 계약을 유지한다. 기존 market JDBC 구현은 그대로다.
 
 ## Task 1: 계층 이동과 전역 오류 연결
@@ -31,3 +31,5 @@ Interfaces: #26의 뉴스·공시 DTO, frontend #41의 런타임 파서.
 - scoped Advice가 중앙 MVC 5xx 및 DB 기본 500을 우회하지 않는지
 - IDN/IPv6/포트/사용자 정보와 null 해시의 제공·소비자 일치
 - 기존 API JSON·커서 및 1회 SQL 읽기 계약 보존
+
+사용자 첨부 구조에 따라 공통은 global/config·error·common, 본인 기능은 domain/documents로 배치한다. global/common은 용도만 package-info로 기록했고 가짜 공통 응답/엔티티는 만들지 않았다. 본인 작성 Swagger 설정만 global/config로 이동했다.
