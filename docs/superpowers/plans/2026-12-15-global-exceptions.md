@@ -2,7 +2,7 @@
 
 **Goal:** MVC 및 알 수 없는 오류를 안전한 ProblemDetail로 일관되게 반환한다.
 **Spec:** GitHub im-hear/imhear-backend#28 및 CONSTRAINTS.md.
-**Architecture:** shared/api의 중앙 Advice·오류 카탈로그·응답 작성기, shared/infrastructure의 DB 실패 분류. 기존 MarketErrors와 SSE의 구체적인 처리 우선순위를 유지한다.
+**Architecture:** global/error의 중앙 Advice·오류 카탈로그·응답 작성기, global/error의 DB 실패 분류. 기존 MarketErrors와 SSE의 구체적인 처리 우선순위를 유지한다.
 **Scope:** develop 기반 별도 브랜치/PR. 뉴스·공시의 URL/해시/기업코드 계약 수정은 #27의 별도 작업이다.
 **Global constraints:** 도메인은 HTTP를 소유하지 않는다. 원인 보존, 공개 오류의 민감값 비노출, 기본 500, 기존 시세/SSE 계약 보존. 새 skip/검증 완화 금지.
 

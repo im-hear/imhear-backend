@@ -1,4 +1,4 @@
-package com.imhear.backend.shared.api;
+package com.imhear.backend.global.error;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,7 +43,8 @@ class ErrorHandlingArchitectureTests {
 
     private static final ArchRule DOMAIN_BOUNDARY = noClasses()
             .that()
-            .resideInAnyPackage("..application..", "..domain..")
+            .resideInAnyPackage(
+                    "..application..", "..domain.*.domain..", "..domain.*.service..", "..domain.*.exception..")
             .should()
             .dependOnClassesThat()
             .resideInAnyPackage("org.springframework.http..", "org.springframework.web..")
@@ -54,6 +55,12 @@ class ErrorHandlingArchitectureTests {
         JavaClasses production = new ClassFileImporter()
                 .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
                 .importPackages("com.imhear.backend");
+        classes()
+                .that()
+                .haveSimpleName("GlobalExceptionHandler")
+                .should()
+                .resideInAPackage("com.imhear.backend.global.error")
+                .check(production);
         ADVICE_REUSE.check(production);
         HANDLER_PLACEMENT.check(production);
         DOMAIN_BOUNDARY.check(production);

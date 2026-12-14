@@ -1,6 +1,6 @@
 package fixtures.errors;
 
-import com.imhear.backend.shared.api.GlobalExceptionHandler;
+import com.imhear.backend.global.error.GlobalExceptionHandler;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
