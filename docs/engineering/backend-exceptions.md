@@ -72,7 +72,7 @@ Boot BOM의 `spring-boot-starter-validation`으로 실제 Jakarta Validation pro
 
 알 수 없는 IllegalArgumentException을 무조건 400으로 바꾸지 않는다. 공통 오류의 retryable은 false다. 503이라는 이유로 주문을 다시 보내지 않는다. 조회 등 안전한 사용 사례의 복구 정책이 확인된 경우에만 도메인 카탈로그에서 제한 재시도를 허용한다. 분류기는 실제 재접속·재시도를 실행하지 않는다.
 
-DB 분류는 Spring transient/recoverable 타입과 JDBC SQLState를 확인한다. 원인·nextException에 미분류/영구 상태·타입이 있으면 500으로 남긴다. Hikari처럼 동일 원인을 두 경로로 참조하는 경우와 실제 순환을 구분하고, 과도한 체인은 보수적으로 처리한다. SQLState allowlist 확대는 제공자 문서와 회귀 테스트를 함께 제출한다.
+DB 분류는 Spring transient/recoverable 타입과 JDBC SQLState를 확인한다. 원인·nextException에 미분류/영구 상태·타입이 있으면 500으로 남긴다. Hikari처럼 동일 원인을 두 경로로 참조하는 경우와 실제 순환을 구분하고, 과도한 체인은 보수적으로 처리한다. SQLState 없는 일반 SQLException은 하위 cause/nextException에서 확인된 일시 원인이 있을 때만 문맥 래퍼로 인정한다. 미분류 SQL 종단 예외가 하나라도 있으면 다른 형제/상위 예외의 일시 신호와 관계없이 500이다. SQLState allowlist 확대는 제공자 문서와 회귀 테스트를 함께 제출한다.
 
 instance는 요청 경로/query가 아닌 서버 발급 urn:uuid:<traceId>다. 공통 로그는 code·traceId·예외 클래스만 기록하며 stack trace/message를 그대로 출력하지 않는다. 응답 헤더 X-Trace-Id와 body.traceId가 일치해야 한다. 원인 객체는 내부에 보존한다.
 

@@ -19,14 +19,23 @@ public final class DatabaseFailures {
     public static boolean isTemporary(DataAccessException error) {
         Set<Throwable> examined = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<Throwable> active = Collections.newSetFromMap(new IdentityHashMap<>());
-        boolean temporary =
-                error instanceof TransientDataAccessException || error instanceof RecoverableDataAccessException;
+        Set<Throwable> temporary = Collections.newSetFromMap(new IdentityHashMap<>());
         var pending = new ArrayDeque<Visit>();
         pending.push(new Visit(error, false));
         while (!pending.isEmpty()) {
             Visit visit = pending.pop();
             Throwable cause = visit.error();
             if (visit.exiting()) {
+                // 하위 원인이 확인된 래퍼와 독립적인 미분류 SQL 오류를 구별한다.
+                boolean classified = temporary.contains(cause)
+                        || temporary.contains(cause.getCause())
+                        || (cause instanceof SQLException sql && temporary.contains(sql.getNextException()));
+                if (cause instanceof SQLException && !classified) {
+                    return false;
+                }
+                if (classified) {
+                    temporary.add(cause);
+                }
                 active.remove(cause);
                 continue;
             }
@@ -35,20 +44,23 @@ public final class DatabaseFailures {
             if (examined.size() > 32 || intrinsicallyPermanent(cause)) return false;
             active.add(cause);
             pending.push(new Visit(cause, true));
+            if (cause instanceof TransientDataAccessException || cause instanceof RecoverableDataAccessException) {
+                temporary.add(cause);
+            }
 
             if (cause instanceof SQLException sql) {
                 String state = sql.getSQLState();
                 if (state != null && !state.isBlank()) {
                     if (!TEMPORARY_STATES.contains(state)) return false;
-                    temporary = true;
+                    temporary.add(cause);
                 } else if (sql instanceof SQLTransientException || sql instanceof SQLRecoverableException) {
-                    temporary = true;
+                    temporary.add(cause);
                 }
                 if (sql.getNextException() != null) pending.push(new Visit(sql.getNextException(), false));
             }
             if (cause.getCause() != null) pending.push(new Visit(cause.getCause(), false));
         }
-        return temporary;
+        return temporary.contains(error);
     }
 
     private static boolean intrinsicallyPermanent(Throwable cause) {

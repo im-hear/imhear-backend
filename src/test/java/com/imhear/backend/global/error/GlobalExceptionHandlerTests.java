@@ -98,6 +98,8 @@ class GlobalExceptionHandlerTests {
                 new DataAccessResourceFailureException("secret", new SQLException("secret", "28P01")),
                 new DataIntegrityViolationException("secret", new SQLException("secret", "23505")),
                 new DataAccessResourceFailureException("unknown"),
+                DatabaseFailuresTests.unclassifiedSqlLeaf(null, false),
+                DatabaseFailuresTests.unclassifiedSqlLeaf("", true),
                 new QueryTimeoutException("misleading wrapper", new SQLException("secret", "42501")));
     }
 
