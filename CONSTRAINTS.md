@@ -8,6 +8,8 @@
 - ProblemDetail의 HTTP/body.status 일치, 안전한 한국어 detail, code/traceId/retryable, no-store, application/problem+json을 검증한다.
 - exception message, SQL, 요청 값, query string, 토큰은 공개 응답과 공통 오류 로그에 넣지 않는다. 원인 객체는 내부에 보존한다.
 - 이미 committed된 응답은 다시 쓰지 않는다. 스트림 종료/정리는 기존 스트림 경계가 담당한다.
+- 신규 업무 거절은 HTTP 없는 BusinessErrorCode/BusinessException을 사용하고, 도메인별 ApiProblemCatalog Bean을 중앙에 등록한다. 미등록 코드는 500, 중복/공통 코드 충돌·잘못된 상태/문구는 기동 시 실패한다. 등록 후 매핑 변이가 응답에 반영되지 않아야 한다.
+- 입력 MethodArgumentNotValidException/HandlerMethodValidationException은 400과 안전한 fieldErrors(최대20개)를 제공한다. 반환값 검증 실패는 500이며 입력 수정 안내를 붙이지 않는다. Map key·거절값·검증기 원문 메시지는 반사하지 않는다.
 - 모든 새 MVC Advice는 중앙 GlobalExceptionHandler를 확장해 분류를 재사용한다. 기존 MarketErrors/QuoteStreamErrors만 호환성 예외다.
 - 오류 변경은 실제 MockMvc resolver 회귀 테스트와 분류 테스트를 추가한다. skip, 상태/코드 검증 제거로 통과시키지 않는다.
 - 새 오류는 ApiErrorCode 또는 도메인 API 카탈로그에 status/code/detail/retry 정책을 함께 정의한다. 도메인 내부의 domain/service/exception에 Spring HTTP 타입을 추가하지 않는다.

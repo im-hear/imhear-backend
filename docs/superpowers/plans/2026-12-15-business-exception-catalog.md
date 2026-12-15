@@ -37,3 +37,14 @@
 - https://chatgpt.com/share/6b20e9c2-0b74-83e8-81eb-630627f53221
 - https://docs.spring.io/spring-boot/4.0/reference/io/validation.html
 - https://docs.spring.io/spring-framework/reference/7.0/web/webmvc/mvc-controller/ann-validation.html
+
+## 수행 결과 (2026-12-15)
+
+- 업무 예외/카탈로그 미구현 RED → 실제 Spring 2개 도메인 및 등록 검증 GREEN.
+- fieldErrors 누락 3건 RED → DTO/메서드 입력·반환값 분류 GREEN.
+- 공개 요청 별칭과 내부 변수명 불일치 RED → annotation의 공개 이름으로 안내 GREEN.
+- Map key 비노출은 별도 단일 Map 사례로 검증하고, 30개 오류는 20개 상한으로 확인.
+- Windows JDK21 Maven verify, Linux Docker 내부 Maven verify 및 이미지 빌드 통과.
+- 전체132건 중115건 실행, 기존 환경 의존17건 skip, 실패/오류0. 새 skip 없음.
+- MockMvc 정상/MVC400 baseline 비교와 신규 업무404/DTO400 측정: 각3라운드, warmup100/표본300. 최종 수치는 PR에 기록.
+- 기존 Market/SSE 호환 검사와 업무 계층 HTTP 경계 검사 통과. 실제 외부 DB/보안 필터/미구현 도메인의 완료를 의미하지 않음.

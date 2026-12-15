@@ -18,6 +18,7 @@
 - 요청·응답 DTO와 영속 엔티티를 구분한다. 불변 DTO에는 record를 우선 검토한다. Builder는 인자가 많고 의미가 분명할 때 쓰며 유효하지 않은 객체 생성을 허용하지 않는다.
 - 신규 업무 영속성은 [JPA 기본·MyBatis 선택 기준](architecture.md)에 따라 구현하며 명시적 연관관계·조회 범위·N+1·fetch 계획을 확인한다.
   엔티티의 equals/hashCode/toString에 지연 로딩 관계를 무작정 넣거나 @Data로 가변 상태를 전부 열지 않는다.
+- 업무 거절은 HTTP 없는 BusinessException과 도메인별 BusinessErrorCode로 표현하고, controller/config의 ApiProblemCatalog Bean으로 중앙 HTTP 매핑을 등록한다. 상세 사용·입력 검증·미등록/중복 코드 처리는 [공통 예외처리 사용법](backend-exceptions.md)을 따른다.
 - 공개 오류 응답은 상태 코드·안정된 오류 코드·사용자가 취할 행동을 구분한다. 내부 예외·SQL·개인정보는 응답에 노출하지 않는다.
 
 ## 모의주문·잔고·원장

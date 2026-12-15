@@ -27,7 +27,7 @@
 
 ## HTTP·DB 오류를 변경할 때
 
-[오류 처리 품질 계약](CONSTRAINTS.md)을 먼저 읽는다. 중앙 Advice와 오류 카탈로그를 재사용하고, 실제 MVC resolver·DB 분류 회귀 검사를 추가한다. JDK 21의 Maven verify가 구조 검사까지 통과한 결과를 PR에 남긴다.
+[오류 처리 품질 계약](CONSTRAINTS.md)을 먼저 읽는다. 업무 계층은 HTTP 없는 BusinessErrorCode/BusinessException을 사용하고 API 계층은 ApiProblemCatalog Bean을 등록해 중앙 처리기에 연결한다. 기본 경로에 도메인별 Advice를 반복 생성하지 않는다. 입력 검증은 실제 Jakarta provider로 확인하고, 안전한 fieldErrors·반환값 검증 500·DB 분류 회귀 검사를 추가한다. 상세 연결 방식은 [공통 예외처리 사용법](docs/engineering/backend-exceptions.md)을 따른다. JDK 21의 Maven verify가 구조 검사까지 통과한 결과를 PR에 남긴다.
 
 ## 반드시 지킬 경계
 

@@ -102,7 +102,7 @@ JPA와 MyBatis를 모두 설치해야 하는 규칙은 아니다. JPA를 새 업
 2. 이동 전 API·오류·시세 asOf/캐시·이벤트·SSE·DB 동작의 회귀 검사와 성능 기준값을 확보한다.
 3. 패키지·파일·import·테스트 위치 이동을 먼저 커밋한다. 접근 범위, 컴포넌트 스캔, Bean/Qualifier·설정 키, reflection·리소스·OpenAPI 참조를 함께 갱신한다. 공개 URL·JSON·단위·시각·검색/커서·오류 코드는 유지한다.
 4. 다음 커밋에서 실제로 섞인 책임·예외 매핑을 분리한다. API 계약 변경은 소비자 PR·적용 순서·호환 기간을 명시한다. JPA/MyBatis·DB 스키마 전환은 별도 범위로 검토한다.
-5. 도메인 Advice는 global/error의 중앙 처리를 재사용한다. 기존 MarketErrors의 {code,message}·SSE 정리/오류 이벤트 계약은 소비자 대응과 계약 검사 후에 전환한다. 자세한 연결 방식은 [공통 예외처리 사용법](backend-exceptions.md)을 따른다.
+5. 업무 계층은 HTTP 없는 BusinessErrorCode/BusinessException을 사용하고, API 측 ApiProblemType 매핑을 도메인 config의 ApiProblemCatalog Bean으로 등록한다. 추가 도메인 Advice는 전용 변환이 필요할 때만 만들고 global/error의 중앙 처리를 재사용한다. 기존 MarketErrors의 {code,message}·SSE 정리/오류 이벤트 계약은 소비자 대응과 계약 검사 후에 전환한다. 자세한 연결 방식은 [공통 예외처리 사용법](backend-exceptions.md)을 따른다.
 6. 기존 Market/SSE 처리기를 이동하면 ErrorHandlingArchitectureTests의 LEGACY 목록과 Advice 검사에 지정된 두 클래스의 정확한 FQN을 새 위치로 갱신한다. 같은 호환성 경계와 회귀 검사를 유지하고 우회용 면제·skip을 추가하지 않는다.
 7. 변경 도메인의 계층 의존 검사를 추가·갱신한다. Controller의 JDBC 접근, Service/업무 모델의 HTTP 의존, Repository의 상위 계층 역참조를 실제 위반 fixture와 정상 fixture로 확인한다.
 8. JDK 21에서 ./mvnw -B -ntp clean verify와 Docker 빌드, 변경 기능의 실제 DB·Kafka·SSE/소비자 계약 검사를 수행한다. 환경 의존 skip은 미검증 범위로 기록한다. 같은 조건의 성능 비교와 AGENTS·실행 문서를 갱신해 도메인별 PR을 올린다.
