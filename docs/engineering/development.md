@@ -2,7 +2,7 @@
 
 ## 구조와 구현 방식
 
-[구조·모듈 기준](architecture.md)은 신규 코드 위치·상태 소유권·영속성 선택의 기본값이다.
+[도메인별 계층·영속성 기준](architecture.md)은 backend 패키지 배치와 계층 책임의 단일 기준이다. 신규 기능·클래스 추가·패키지 이동·구조 리뷰를 시작할 때 먼저 읽는다.
 [예외처리 기준](error-handling.md)은 오류 분류·응답·재시도·로그·사용자 안내의 공통 계약이다.
 기존 코드의 전환은 소비자 호환성과 회귀 검증을 포함한 작은 PR로 진행한다.
 
@@ -11,13 +11,14 @@
 - 한 줄에 여러 문장을 붙이지 않고, 조건 분기에는 중괄호를 쓴다. 주석은 처리 이유·경계·실패 정책만 짧게 남긴다.
 
 - Java·Spring Boot·Maven 버전과 의존성은 pom.xml·Wrapper·CI를 기준으로 한다. 문서에 적힌 미래 스택을 설치된 기능으로 간주하지 않는다.
-- com.imhear.backend 아래를 market/user/trading/notification 등 실제 도메인별로 나눈다.
-  도메인 안에서 Controller → Application Service → Domain/Repository의 책임을 구분한다. 빈 계층을 미리 만들지 않는다.
-- Controller는 인증 컨텍스트·입력·HTTP 변환, Service는 사용 사례와 트랜잭션, Domain은 상태 전이·불변 조건, Repository/Adapter는 저장·외부 호출을 맡는다.
+- 새 도메인은 com.imhear.backend.domain.{기능명} 아래에 두고 controller/service/repository/domain/dto/exception/config 중 필요한 역할만 만든다. 요청은 Controller → Service → Repository, 업무 판단은 Service → Domain으로 연결한다.
+- 공통 설정·오류·실제 공통 객체는 global/config·error·common에 둔다. 도메인 전용 설정과 DTO는 해당 도메인에 유지한다.
+- 기존 구조의 전환은 architecture.md의 단계적 적용 절차를 따른다. 패키지 이동과 동작/계약 변경을 구분하고, 요청된 담당 범위·기존 API/오류/SSE 동작을 보존한다.
 - 생성자 주입을 쓴다. Spring singleton Bean은 요청별 사용자·주문·잔고를 필드에 보관하지 않는다.
 - 요청·응답 DTO와 영속 엔티티를 구분한다. 불변 DTO에는 record를 우선 검토한다. Builder는 인자가 많고 의미가 분명할 때 쓰며 유효하지 않은 객체 생성을 허용하지 않는다.
 - 신규 업무 영속성은 [JPA 기본·MyBatis 선택 기준](architecture.md)에 따라 구현하며 명시적 연관관계·조회 범위·N+1·fetch 계획을 확인한다.
   엔티티의 equals/hashCode/toString에 지연 로딩 관계를 무작정 넣거나 @Data로 가변 상태를 전부 열지 않는다.
+- 업무 거절은 HTTP 없는 BusinessException과 도메인별 BusinessErrorCode로 표현하고, controller/config의 ApiProblemCatalog Bean으로 중앙 HTTP 매핑을 등록한다. 상세 사용·입력 검증·미등록/중복 코드 처리는 [공통 예외처리 사용법](backend-exceptions.md)을 따른다.
 - 공개 오류 응답은 상태 코드·안정된 오류 코드·사용자가 취할 행동을 구분한다. 내부 예외·SQL·개인정보는 응답에 노출하지 않는다.
 
 ## 모의주문·잔고·원장

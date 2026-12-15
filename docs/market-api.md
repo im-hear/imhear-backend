@@ -182,3 +182,8 @@ PIPELINE_INTEGRATION=true ./mvnw -B -ntp verify
 픽스처는 DATA의 process_tick/put_quote를 사용한다. 키움 전용 데이터셋 `replay-kiwoom-be16`에서
 Redis=90, MySQL=120을 만들어 일반 조회와 복구 스냅샷의 차이를 확인한다.
 기존 KIS 통합 테스트용 `replay-api-integration`도 준비한다. 외부 증권사 API는 호출하지 않는다.
+
+## 후속 오류 분리 정의
+
+[Market 예외 정의](market-errors.md)에 입력·원천 조회·데이터 정합성·SSE의 구체 오류를 정리했다.
+현재는 enum과 HTTP 매핑 정의만 추가했으며, 이 문서의 기존 응답 코드·body·폴백·재연결 동작은 변경하지 않는다.

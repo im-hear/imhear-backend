@@ -91,6 +91,8 @@ CI는 Java 21 Maven 검증과 이미지 빌드를 수행합니다. MySQL·Redis 
 - [에이전트 작업 지침](AGENTS.md)
 - [공통 개발 규칙](docs/engineering/team-rules.md)
 - [저장소별 개발 기준](docs/engineering/development.md)
+- [도메인별 계층·영속성 구조](docs/engineering/architecture.md)
+- [공통 업무 예외·입력 검증 사용법](docs/engineering/backend-exceptions.md)
 - [Codex·팀 코드 리뷰](docs/engineering/code-review.md)
 - [보안 검토 정책](SECURITY.md)
 
