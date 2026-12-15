@@ -15,9 +15,13 @@ public record ApiProblemCatalog(List<ApiProblemType> entries) {
 
     static Map<String, ApiProblemType> index(List<ApiProblemCatalog> catalogs) {
         Map<String, ApiProblemType> result = new HashMap<>();
-        for (ApiProblemType value : ApiErrorCode.values()) register(result, value);
+        for (ApiProblemType value : ApiErrorCode.values()) {
+            register(result, value);
+        }
         for (ApiProblemCatalog catalog : catalogs) {
-            for (ApiProblemType value : catalog.entries()) register(result, value);
+            for (ApiProblemType value : catalog.entries()) {
+                register(result, value);
+            }
         }
         return Map.copyOf(result);
     }

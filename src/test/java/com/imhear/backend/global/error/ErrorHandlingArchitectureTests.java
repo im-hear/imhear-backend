@@ -45,6 +45,10 @@ class ErrorHandlingArchitectureTests {
             .that()
             .resideInAnyPackage(
                     "..application..", "..domain.*.domain..", "..domain.*.service..", "..domain.*.exception..")
+            .or()
+            .areAssignableTo(BusinessErrorCode.class)
+            .or()
+            .areAssignableTo(BusinessException.class)
             .should()
             .dependOnClassesThat()
             .resideInAnyPackage("org.springframework.http..", "org.springframework.web..")

@@ -52,6 +52,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     /** 도메인별 필드 오류만 확장하고 MVC 5xx 분류는 중앙에서 유지한다. */
     protected ResponseEntity<Object> invalidRequest(Exception error, HttpHeaders headers, ServletWebRequest request) {
-        return ApiProblems.response(ApiErrorCode.INVALID_REQUEST, HttpStatus.BAD_REQUEST, headers, error, request);
+        var response =
+                ApiProblems.response(ApiErrorCode.INVALID_REQUEST, HttpStatus.BAD_REQUEST, headers, error, request);
+        if (response != null && response.getBody() instanceof ProblemDetail body) {
+            var fields = InputFailures.from(error);
+            if (!fields.isEmpty()) {
+                body.setProperty("fieldErrors", fields);
+            }
+        }
+        return response;
     }
 }
