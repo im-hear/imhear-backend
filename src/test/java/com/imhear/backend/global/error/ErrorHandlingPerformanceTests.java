@@ -19,7 +19,7 @@ class ErrorHandlingPerformanceTests {
                 .setControllerAdvice(new BaselineAdvice())
                 .build();
         var current = MockMvcBuilders.standaloneSetup(new PerformanceController())
-                .setControllerAdvice(new GlobalExceptionHandler())
+                .setControllerAdvice(new GlobalExceptionHandler(java.util.List.of()))
                 .build();
         List<String> rows = new ArrayList<>();
         rows.add("round,scenario,implementation,p50Ms,p95Ms");

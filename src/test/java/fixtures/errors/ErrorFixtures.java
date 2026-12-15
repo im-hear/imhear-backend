@@ -17,7 +17,11 @@ public final class ErrorFixtures {
     }
 
     @RestControllerAdvice
-    public static class SharedAdvice extends GlobalExceptionHandler {}
+    public static class SharedAdvice extends GlobalExceptionHandler {
+        public SharedAdvice() {
+            super(java.util.List.of());
+        }
+    }
 
     @ControllerAdvice
     public static class BaselineAdvice extends ResponseEntityExceptionHandler {}

@@ -33,7 +33,7 @@ class GlobalExceptionHandlerTests {
     @BeforeEach
     void setup() {
         mvc = MockMvcBuilders.standaloneSetup(controller)
-                .setControllerAdvice(new GlobalExceptionHandler())
+                .setControllerAdvice(new GlobalExceptionHandler(java.util.List.of()))
                 .build();
     }
 
@@ -126,7 +126,7 @@ class GlobalExceptionHandlerTests {
         var response = new MockHttpServletResponse();
         response.getWriter().write("started");
         response.flushBuffer();
-        var result = new GlobalExceptionHandler()
+        var result = new GlobalExceptionHandler(java.util.List.of())
                 .unexpected(new IllegalStateException("secret"), new ServletWebRequest(request, response));
         assertThat(result).isNull();
         assertThat(response.getContentAsString()).isEqualTo("started");

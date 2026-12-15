@@ -1,5 +1,7 @@
 package com.imhear.backend.global.error;
 
+import java.util.List;
+import java.util.Map;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
@@ -14,6 +16,18 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 @Order(Ordered.LOWEST_PRECEDENCE)
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+    private final Map<String, ApiProblemType> problems;
+
+    public GlobalExceptionHandler(List<ApiProblemCatalog> catalogs) {
+        this.problems = ApiProblemCatalog.index(catalogs);
+    }
+
+    @ExceptionHandler(BusinessException.class)
+    public final ResponseEntity<Object> business(BusinessException error, ServletWebRequest request) {
+        ApiProblemType problem = problems.get(error.code());
+        return problem == null ? unexpected(error, request) : ApiProblems.response(problem, error, request);
+    }
+
     @ExceptionHandler(DataAccessException.class)
     public final ResponseEntity<Object> database(DataAccessException error, ServletWebRequest request) {
         ApiErrorCode code =
