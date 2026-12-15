@@ -7,7 +7,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.imhear.backend.domain.market.controller.MarketApiErrorCode;
 import com.imhear.backend.domain.market.exception.MarketErrorCode;
 import com.imhear.backend.global.error.ApiProblemCatalog;
+import com.imhear.backend.global.error.ApiProblemType;
 import com.imhear.backend.global.error.GlobalExceptionHandler;
+import fixtures.errors.BusinessFixtures;
 import fixtures.errors.MarketDefinitionFixtures.FailureController;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -17,14 +19,18 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(MarketErrorDefinitionTests.OtherDomainConfiguration.class)
 class MarketErrorDefinitionTests {
     @Autowired
     ApplicationContext context;
@@ -44,7 +50,17 @@ class MarketErrorDefinitionTests {
 
     @Test
     void definitionsAreNotRegisteredAndExistingMarketResponsesRemainUnchanged() throws Exception {
-        assertThat(context.getBeansOfType(ApiProblemCatalog.class)).isEmpty();
+        var catalogs = context.getBeansOfType(ApiProblemCatalog.class).values();
+        assertThat(catalogs).isNotEmpty();
+        var registered = catalogs.stream()
+                .flatMap(catalog -> catalog.entries().stream())
+                .map(ApiProblemType::code)
+                .toList();
+        assertThat(registered).contains("ORDER_REJECTED");
+        assertThat(registered)
+                .doesNotContainAnyElementsOf(Arrays.stream(MarketErrorCode.values())
+                        .map(MarketErrorCode::code)
+                        .toList());
         mvc.perform(get("/api/v1/quotes/005930"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("MARKET_UNAVAILABLE"))
@@ -53,6 +69,14 @@ class MarketErrorDefinitionTests {
         mvc.perform(get("/api/v1/quotes/invalid"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_MARKET_QUERY"));
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class OtherDomainConfiguration {
+        @Bean
+        ApiProblemCatalog otherDomainProblems() {
+            return BusinessFixtures.orders();
+        }
     }
 
     @ParameterizedTest
