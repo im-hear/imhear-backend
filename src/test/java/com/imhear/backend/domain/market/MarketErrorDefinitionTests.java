@@ -24,6 +24,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -32,6 +33,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 @AutoConfigureMockMvc
 @Import(MarketErrorDefinitionTests.OtherDomainConfiguration.class)
 class MarketErrorDefinitionTests {
+    private static final String OTHER_ERROR_CODE = "TEST_NON_MARKET_REJECTION";
+
     @Autowired
     ApplicationContext context;
 
@@ -56,7 +59,7 @@ class MarketErrorDefinitionTests {
                 .flatMap(catalog -> catalog.entries().stream())
                 .map(ApiProblemType::code)
                 .toList();
-        assertThat(registered).contains("ORDER_REJECTED");
+        assertThat(registered).contains(OTHER_ERROR_CODE);
         assertThat(registered)
                 .doesNotContainAnyElementsOf(Arrays.stream(MarketErrorCode.values())
                         .map(MarketErrorCode::code)
@@ -74,8 +77,9 @@ class MarketErrorDefinitionTests {
     @TestConfiguration(proxyBeanMethods = false)
     static class OtherDomainConfiguration {
         @Bean
-        ApiProblemCatalog otherDomainProblems() {
-            return BusinessFixtures.orders();
+        ApiProblemCatalog marketDefinitionOtherDomainTestCatalog() {
+            return ApiProblemCatalog.of(
+                    new BusinessFixtures.PublicError(OTHER_ERROR_CODE, HttpStatus.CONFLICT, "다른 도메인 테스트 오류", false));
         }
     }
 
