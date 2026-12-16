@@ -206,4 +206,3 @@ Limit  (cost=18392.40..18392.42 rows=11 width=94) (actual time=209.013..209.016 
                                 Buffers: shared hit=1031
 Planning Time: 0.350 ms
 Execution Time: 210.885 ms
-
