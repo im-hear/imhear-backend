@@ -59,13 +59,14 @@ symbol은 숫자·대문자로 구성한 6자리 KRX 코드입니다. limit은 1
 | HTTP | code | retryable | 의미 |
 | --- | --- | --- | --- |
 | 400 | INVALID_DOCUMENT_QUERY | false | 누락·잘못된 symbol/limit/cursor |
-| 503 | DOCUMENTS_UNAVAILABLE | true | DB 비활성·권한·연결·쿼리 장애 |
+| 503 | DOCUMENTS_UNAVAILABLE | true | DB 비활성 또는 분류가 확인된 일시 연결·시간 초과 장애 |
 | 503 | DOCUMENT_DATA_INVALID | false | 잘못된 URL·시각 등 저장 자료 점검 필요 |
-| 500 | INTERNAL_ERROR | false | 예상하지 못한 내부 오류 |
+| 500 | INTERNAL_ERROR | false | SQL 문법·컬럼·권한·미분류 DB 오류 또는 예상하지 못한 내부 오류 |
 
 뉴스·공시 컨트롤러의 오류는 `application/problem+json`에 type/title/status/detail/instance와
 code/traceId/retryable을 담습니다. 400에는 fieldErrors의 field/code/message를 추가하며
 누락은 REQUIRED, 타입·형식 오류는 INVALID_VALUE, limit 범위 오류는 OUT_OF_RANGE로 구분합니다. X-Trace-Id 헤더와 traceId가 같고 Cache-Control은 no-store입니다.
+정상 회사 검색·뉴스·공시 응답에도 Cache-Control: no-store를 적용합니다. instance는 요청 URL 대신 urn:uuid:<traceId>입니다.
 SQL·연결 비밀번호·원천 응답을 에러에 노출하지 않습니다. 기존 시세 API의 오류 형식은 유지합니다.
 
 ## 저장소 연결
@@ -178,7 +179,7 @@ PostgreSQL 17.12는 실제 DB/CI 검사에 사용한 버전입니다. 운영 DB�
 
 ### 검색값 정규화와 별칭
 
-[CompanyQuery](../src/main/java/com/imhear/backend/documents/application/CompanyQuery.java)는
+[CompanyQuery](../src/main/java/com/imhear/backend/domain/documents/domain/CompanyQuery.java)는
 표시용 query와 내부 검색용 term/alias를 나눕니다.
 
 1. Java `Normalizer.Form.NFKC`로 전각 영문 등 호환 문자를 정규화합니다. `ＳＫ`를 `SK`로 맞추는 방식입니다.
@@ -189,7 +190,7 @@ PostgreSQL 17.12는 실제 DB/CI 검사에 사용한 버전입니다. 운영 DB�
 
 ### PostgreSQL 조회·정렬
 
-[PostgresDocumentStore.companies](../src/main/java/com/imhear/backend/documents/infrastructure/PostgresDocumentStore.java)의
+[PostgresDocumentRepository.companies](../src/main/java/com/imhear/backend/domain/documents/repository/PostgresDocumentRepository.java)의
 CTE는 대표 회사 행 선택과 검색값 생성을 나눕니다.
 
 | 기법 | 적용과 이유 |
@@ -209,8 +210,8 @@ CTE는 대표 회사 행 선택과 검색값 생성을 나눕니다.
 ### 책임과 검증 경계
 
 Controller는 HTTP 계약, `CompanyQuery`는 입력 정책, `DocumentService`는 결과 크기와 응답 구성,
-`DocumentStore` 구현은 SQL을 담당합니다. 기존 문서 도메인 안에서 이 경계를 재사용했습니다.
-[DocumentConfiguration](../src/main/java/com/imhear/backend/documents/infrastructure/DocumentConfiguration.java)의
+`DocumentRepository` 구현은 SQL을 담당합니다. 기존 문서 도메인 안에서 이 경계를 재사용했습니다.
+[DocumentConfiguration](../src/main/java/com/imhear/backend/domain/documents/config/DocumentConfiguration.java)의
 읽기 전용 풀 설정과 DB 역할의 SELECT 권한을 함께 적용합니다. 풀의 readOnly 설정만으로 권한을 보장하지 않습니다.
 
 실제 PG 테스트는 호출별 격리 스키마에서 중복 코드·한글/영문 원문·특수문자·이름 정렬을 검증했습니다.
@@ -221,3 +222,13 @@ Controller는 HTTP 계약, `CompanyQuery`는 입력 정책, `DocumentService`는
 
 이번 기술 설명 추가는 문서 변경이며 실행 경로·의존성·SQL은 바꾸지 않습니다.
 성능 재측정은 해당 없음이며 위 검증 기록의 기존 측정 결과를 인용합니다.
+
+## develop 전역 예외처리 통합 (2026-12-16)
+
+업무 실패는 HTTP 없는 DocumentFailure(BusinessException)와 Reason(BusinessErrorCode)에 정의합니다.
+API 상태·한국어 안내·재시도 여부는 DocumentErrorCode를 ApiProblemCatalog Bean으로 등록해 중앙 처리기에 연결합니다.
+DocumentErrors는 문서 입력의 안전한 fieldErrors만 확장하고, 나머지 업무 오류와 MVC 5xx 처리는 공통 경계를 사용합니다.
+DB 미분류·영구 오류를 일시 장애로 바꾸지 않습니다. 잘못된 저장 데이터의 기존 503/retryable=false 계약은 유지합니다.
+
+출처 URL의 host·port, contentHash·summaryContentHash, corpCode는 [경계 계약](engineering/documents-boundary-contract.md)을 따릅니다.
+계층 배치와 적용 범위는 [문서 도메인 구조](engineering/documents-domain-layers.md), 이번 재검증은 [PR 재개 기록](evidence/documents-pr27-revalidation.md)을 확인하세요.

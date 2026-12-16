@@ -23,7 +23,7 @@ global/
 
 첨부한 블로그의 Controller·Service·Repository 책임 분리를 적용했다. 읽기 API에 필요하지 않은 Entity/DAO, 중복 ServiceImpl, Lombok @Data는 추가하지 않았다. 현재 JDBC 읽기 모델과 실제 DB 소유권을 유지한다.
 
-DocumentErrors는 GlobalExceptionHandler를 확장하고 도메인의 필드별 400과 알려진 실패만 처리한다. 5xx/미분류 DB/알 수 없는 예외는 공통 경계에서 처리한다. 별도 DocumentRoutingErrors는 중앙 MVC 처리와 중복되어 제거했다. 도메인 오류 카탈로그는 controller에, 업무 실패 타입은 exception에 둔다.
+DocumentFailure는 HTTP 없는 BusinessException/BusinessErrorCode를 사용한다. DocumentErrorCode의 공개 매핑을 config에서 ApiProblemCatalog Bean으로 등록한다. DocumentErrors는 GlobalExceptionHandler를 확장하고 도메인의 필드별 400만 확장한다. 5xx/미분류 DB/알 수 없는 예외는 공통 경계에서 처리한다. 별도 DocumentRoutingErrors는 중앙 MVC 처리와 중복되어 제거했다. 도메인 오류 카탈로그는 controller에, 업무 실패 타입은 exception에 둔다.
 
 검사: DocumentLayerArchitectureTests(레이어·의존 방향), ErrorHandlingArchitectureTests(중앙 오류 경계), 기존 MockMvc·실제 PostgreSQL 조회·성능 테스트.
 
