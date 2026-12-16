@@ -1,5 +1,6 @@
 package com.imhear.backend.domain.documents.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
@@ -11,6 +12,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.imhear.backend.domain.documents.dto.DocumentData;
 import com.imhear.backend.domain.documents.exception.DocumentFailure;
 import com.imhear.backend.domain.documents.repository.DocumentRepository;
+import com.imhear.backend.global.error.ApiProblemCatalog;
+import com.imhear.backend.global.error.BusinessException;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.*;
@@ -29,10 +32,35 @@ class DocumentApiTests {
     @MockitoBean
     DocumentRepository store;
 
+    @Autowired
+    List<ApiProblemCatalog> catalogs;
+
     @BeforeEach
     void emptyStore() {
         when(store.news(any())).thenReturn(List.of());
         when(store.disclosures(any())).thenReturn(List.of());
+    }
+
+    @Test
+    void documentFailuresUseTheSharedBusinessBoundary() {
+        assertThat(DocumentFailure.invalid("symbol")).isInstanceOf(BusinessException.class);
+        assertThat(catalogs.stream()
+                        .flatMap(catalog -> catalog.entries().stream())
+                        .map(value -> value.code()))
+                .contains("INVALID_DOCUMENT_QUERY", "DOCUMENTS_UNAVAILABLE", "DOCUMENT_DATA_INVALID");
+    }
+
+    @Test
+    void successfulReadsAreNotStoredBySharedCaches() throws Exception {
+        when(store.companies(any())).thenReturn(List.of());
+        mvc.perform(get("/api/v1/companies").param("query", "삼성"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        for (String path : List.of("/api/v1/news", "/api/v1/disclosures")) {
+            mvc.perform(get(path).param("symbol", "005930"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"));
+        }
     }
 
     @Test

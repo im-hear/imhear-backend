@@ -48,22 +48,55 @@ class DocumentApiIntegrationTests {
 
     @Test
     void malformedSourceUrlIsNotExposedOrRetried() throws Exception {
-        try (var update = FIXTURE.owner()
-                .prepareStatement("UPDATE naver_news_documents SET original_url=? WHERE document_id=?")) {
-            update.setString(1, "javascript:private-fixture-token");
-            update.setString(2, "a".repeat(64));
-            update.executeUpdate();
-            try {
-                mvc.perform(get("/api/v1/news").param("symbol", "005930"))
-                        .andExpect(status().isServiceUnavailable())
-                        .andExpect(jsonPath("code").value("DOCUMENT_DATA_INVALID"))
-                        .andExpect(jsonPath("retryable").value(false))
-                        .andExpect(content().string(not(containsString("private-fixture-token"))));
-            } finally {
-                update.setString(1, "https://example.test/" + "a".repeat(64));
+        for (String candidate : java.util.List.of(
+                "javascript:private-fixture-token",
+                "https://example.com:abc/private-fixture-token",
+                "https://example.com:65536/private-fixture-token")) {
+            try (var update = FIXTURE.owner()
+                    .prepareStatement("UPDATE naver_news_documents SET original_url=? WHERE document_id=?")) {
+                update.setString(1, candidate);
+                update.setString(2, "a".repeat(64));
                 update.executeUpdate();
+                try {
+                    mvc.perform(get("/api/v1/news").param("symbol", "005930"))
+                            .andExpect(status().isServiceUnavailable())
+                            .andExpect(jsonPath("code").value("DOCUMENT_DATA_INVALID"))
+                            .andExpect(jsonPath("retryable").value(false))
+                            .andExpect(content().string(not(containsString("private-fixture-token"))));
+                } finally {
+                    update.setString(1, "https://example.test/" + "a".repeat(64));
+                    update.executeUpdate();
+                }
             }
         }
+    }
+
+    @Test
+    void permanentSqlAndPermissionFailuresAreInternalErrors() throws Exception {
+        try (var sql = FIXTURE.owner().createStatement()) {
+            sql.execute("ALTER TABLE naver_news_documents RENAME COLUMN fingerprint TO fixture_hidden_hash");
+            try {
+                assertInternalFailure("fixture_hidden_hash");
+            } finally {
+                sql.execute("ALTER TABLE naver_news_documents RENAME COLUMN fixture_hidden_hash TO fingerprint");
+            }
+            sql.execute("REVOKE SELECT ON naver_news_documents FROM " + FIXTURE.readerUser());
+            try {
+                assertInternalFailure("permission denied");
+            } finally {
+                sql.execute("GRANT SELECT ON naver_news_documents TO " + FIXTURE.readerUser());
+            }
+        }
+    }
+
+    private void assertInternalFailure(String privateText) throws Exception {
+        mvc.perform(get("/api/v1/news").param("symbol", "005930"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("code").value("INTERNAL_ERROR"))
+                .andExpect(jsonPath("retryable").value(false))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().string(not(containsString(privateText))))
+                .andExpect(content().string(not(containsString("SELECT"))));
     }
 
     @Test

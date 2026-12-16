@@ -4,7 +4,6 @@ import com.imhear.backend.domain.documents.domain.CompanyQuery;
 import com.imhear.backend.domain.documents.domain.DocumentQuery;
 import com.imhear.backend.domain.documents.dto.DocumentData;
 import com.imhear.backend.domain.documents.exception.DocumentFailure;
-import java.net.URI;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
@@ -135,15 +134,15 @@ public final class PostgresDocumentRepository implements DocumentRepository {
                         instant(rs, "published_at"),
                         instant(rs, "last_collected_at"),
                         "naver-api-hub",
-                        webUrl(rs.getString("original_url")),
-                        webUrl(rs.getString("provider_url")),
+                        DocumentSourceValues.url(rs.getString("original_url")),
+                        DocumentSourceValues.url(rs.getString("provider_url")),
                         revision(rs),
-                        required(rs.getString("fingerprint"), 64),
+                        DocumentSourceValues.hash(rs.getString("fingerprint")),
                         summary,
                         summary == null ? null : type,
                         rs.getString("search_query"),
                         optionalInstant(rs, "summary_observed_at"),
-                        rs.getString("summary_content_hash"));
+                        DocumentSourceValues.nullableHash(rs.getString("summary_content_hash")));
             });
         } catch (DataAccessException error) {
             throw com.imhear.backend.global.error.DatabaseFailures.isTemporary(error)
@@ -172,7 +171,7 @@ public final class PostgresDocumentRepository implements DocumentRepository {
                         "dart:" + receipt,
                         receipt,
                         query.symbol(),
-                        required(rs.getString("corp_code"), 8),
+                        DocumentSourceValues.corpCode(rs.getString("corp_code")),
                         rs.getString("company_name"),
                         required(rs.getString("title"), 1000),
                         rs.getObject("receipt_date", LocalDate.class),
@@ -226,20 +225,6 @@ public final class PostgresDocumentRepository implements DocumentRepository {
     private static String required(String value, int maximum) {
         if (value == null || value.isBlank() || value.length() > maximum) {
             throw new IllegalArgumentException("Invalid source field");
-        }
-        return value;
-    }
-
-    private static String webUrl(String value) {
-        required(value, 2048);
-        var uri = URI.create(value);
-        String authority = uri.getRawAuthority();
-        if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
-                || authority == null
-                || authority.isBlank()
-                || authority.contains("@")
-                || value.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))) {
-            throw new IllegalArgumentException("Invalid source URL");
         }
         return value;
     }

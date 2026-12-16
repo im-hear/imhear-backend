@@ -1,5 +1,6 @@
 package com.imhear.backend.domain.documents.config;
 
+import com.imhear.backend.domain.documents.controller.DocumentErrorCode;
 import com.imhear.backend.domain.documents.domain.CompanyQuery;
 import com.imhear.backend.domain.documents.domain.DocumentQuery;
 import com.imhear.backend.domain.documents.dto.DocumentData;
@@ -7,6 +8,7 @@ import com.imhear.backend.domain.documents.exception.DocumentFailure;
 import com.imhear.backend.domain.documents.repository.DocumentRepository;
 import com.imhear.backend.domain.documents.repository.PostgresDocumentRepository;
 import com.imhear.backend.domain.documents.service.DocumentService;
+import com.imhear.backend.global.error.ApiProblemCatalog;
 import com.zaxxer.hikari.HikariDataSource;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -19,6 +21,11 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(DocumentSettings.class)
 class DocumentConfiguration {
+    @Bean
+    ApiProblemCatalog documentProblems() {
+        return ApiProblemCatalog.of(DocumentErrorCode.values());
+    }
+
     @Bean
     DocumentService documentService(DocumentRepository store) {
         return new DocumentService(store);

@@ -22,3 +22,5 @@ Security filter의 401/403과 서비스 밖 proxy 오류는 Advice의 범위 밖
 공통 오류의 instance는 요청 경로 대신 서버가 생성한 urn:uuid:<traceId>다. 경로 변수·matrix parameter도 공개 오류에 반사하지 않는다.
 
 패키지 배치와 역할 분리는 [Backend 도메인별 계층·영속성 기준](docs/engineering/architecture.md)을 따른다.
+
+뉴스·공시 응답 필드 변경은 [제공·소비 경계 계약](docs/engineering/documents-boundary-contract.md)과 동일 fixture의 양쪽 검사를 적용한다.

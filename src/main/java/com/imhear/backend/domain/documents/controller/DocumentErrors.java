@@ -28,9 +28,7 @@ class DocumentErrors extends GlobalExceptionHandler {
                     error,
                     request,
                     HttpHeaders.EMPTY);
-            case UNAVAILABLE -> ApiProblems.response(DocumentErrorCode.DOCUMENTS_UNAVAILABLE, error, request);
-            case INVALID_DATA -> ApiProblems.response(DocumentErrorCode.DOCUMENT_DATA_INVALID, error, request);
-            case INTERNAL -> unexpected(error, request);
+            case UNAVAILABLE, INVALID_DATA, INTERNAL -> business(error, request);
         };
     }
 
