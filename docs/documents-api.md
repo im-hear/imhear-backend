@@ -232,3 +232,5 @@ DB 미분류·영구 오류를 일시 장애로 바꾸지 않습니다. 잘못�
 
 출처 URL의 host·port, contentHash·summaryContentHash, corpCode는 [경계 계약](engineering/documents-boundary-contract.md)을 따릅니다.
 계층 배치와 적용 범위는 [문서 도메인 구조](engineering/documents-domain-layers.md), 이번 재검증은 [PR 재개 기록](evidence/documents-pr27-revalidation.md)을 확인하세요.
+
+세부 실패 사유 27종과 실제 검증 위치·복구 정책은 [뉴스·공시 예외 사유](engineering/documents-errors.md)를 따릅니다. 공개 오류 코드는 유지하며 세부 Reason을 사용자 응답에 추가하지 않습니다.
