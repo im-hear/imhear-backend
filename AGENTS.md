@@ -8,7 +8,7 @@
 1. [README](README.md), git status, 작업 이슈를 확인한다. 기존 변경과 보류 브랜치를 보존한다.
 2. [공통 규칙](docs/engineering/team-rules.md)을 읽는다. 개발·리팩터링·계약 변경은
    [이 저장소의 개발 기준](docs/engineering/development.md)에서 해당 도메인 항목을 읽는다.
-   기능 구현·수정·리팩터링·PR 리뷰는 [구조·모듈 기준](docs/engineering/architecture.md)과
+   기능 구현·수정·리팩터링·PR 리뷰는 [도메인별 계층·영속성 기준](docs/engineering/architecture.md)과
    [예외처리 기준](docs/engineering/error-handling.md)을 함께 적용한다.
    인증·권한·개인 데이터·외부 입력·의존성·배포를 바꾸거나 보안 검토를 할 때는 [보안 정책](SECURITY.md)을 읽는다.
 3. 이슈를 먼저 만들고 원격 develop 기반 작업 브랜치를 만든다. 리뷰만 요청받았으면 체크아웃·파일을 수정하지 않는다.
@@ -18,11 +18,18 @@
 6. 기존 PR 템플릿으로 결과와 미검증 범위를 남긴다. 기능 PR은 develop 대상 Squash,
    develop → main 릴리스는 Merge commit을 사용한다. 팀원 Approve 후 병합한다.
 
+## 코드 배치와 리팩터링
+
+- 신규 기능·클래스 추가·패키지 이동·구조 리뷰를 시작할 때 [구조 기준](docs/engineering/architecture.md)을 먼저 읽고 변경 클래스의 경로·역할·의존 방향을 정한다. `architecture.md`를 구조의 단일 기준으로 사용한다.
+- 새 도메인은 domain/{기능명}, 공통 설정·오류·실제 공통 객체는 global/config·error·common에 둔다. 도메인 안에는 controller/service/repository/domain/dto/exception/config 중 필요한 역할만 만든다.
+- 기존 코드 전환은 구조 기준의 단계적 적용 절차를 따른다. 요청된 담당 범위를 확인하고 패키지 이동과 동작 변경을 나누어 기존 API·오류·이벤트·SSE 계약을 검증한다.
+- 완료 보고/PR에 적용한 계층·의존 방향과 회귀/성능 결과를 남긴다. 도구가 자동 강제하는 범위와 아직 수동 검토하는 기준을 구분한다.
+
 뉴스·공시 코드를 변경할 때는 [문서 도메인 계층](docs/engineering/documents-domain-layers.md)의 Controller → Service → Repository 경계를 유지하고 DocumentLayerArchitectureTests를 실행한다.
 
 ## HTTP·DB 오류를 변경할 때
 
-[오류 처리 품질 계약](CONSTRAINTS.md)을 먼저 읽는다. 중앙 Advice와 오류 카탈로그를 재사용하고, 실제 MVC resolver·DB 분류 회귀 검사를 추가한다. JDK 21의 Maven verify가 구조 검사까지 통과한 결과를 PR에 남긴다.
+[오류 처리 품질 계약](CONSTRAINTS.md)을 먼저 읽는다. 업무 계층은 HTTP 없는 BusinessErrorCode/BusinessException을 사용하고 API 계층은 ApiProblemCatalog Bean을 등록해 중앙 처리기에 연결한다. 기본 경로에 도메인별 Advice를 반복 생성하지 않는다. 입력 검증은 실제 Jakarta provider로 확인하고, 안전한 fieldErrors·반환값 검증 500·DB 분류 회귀 검사를 추가한다. 상세 연결 방식은 [공통 예외처리 사용법](docs/engineering/backend-exceptions.md)을 따른다. JDK 21의 Maven verify가 구조 검사까지 통과한 결과를 PR에 남긴다.
 
 ## 반드시 지킬 경계
 
@@ -41,6 +48,7 @@
 
 - 성능 영향과 측정 증거를 [성능 검사 기준](docs/engineering/performance.md)으로 확인한다. 회귀·예산 위반과 미측정 범위를 구분하고 PR에 결과 또는 해당 없음의 근거가 있는지 검토한다.
 
+- 신규 코드의 global/domain 배치와 계층 책임·호출 방향을 구조 기준으로 검토한다. 구조 전환 요청이 없는 기존 도메인 전체를 함께 이동하도록 요구하지 않는다.
 - 사용자/서비스 권한 우회, 다른 사용자의 자원 접근, 승인 없는 체결 경로를 먼저 확인한다.
 - 동시 승인·재시도·부분 실패에서 중복 체결, 초과 차감/매도, 원장·잔고·Outbox 불일치를 만드는 경로를 찾는다.
 - 시세 시각 조작, 금액 정밀도 손실, 캐시 누락·지연 상태를 정상 현재가로 바꾸는 응답을 지적한다.

@@ -1,6 +1,7 @@
 package com.imhear.backend.domain.documents.controller;
 
 import static org.hamcrest.Matchers.*;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -81,7 +82,8 @@ class DocumentApiTests {
                 .andExpect(jsonPath("code").value("INVALID_DOCUMENT_QUERY"))
                 .andExpect(jsonPath("fieldErrors[0].field").value("symbol"))
                 .andExpect(jsonPath("fieldErrors[0].code").value("REQUIRED"))
-                .andExpect(jsonPath("instance").value("/api/v1/news"))
+                .andExpect(jsonPath("instance", startsWith("urn:uuid:")))
+                .andExpect(header().exists("X-Trace-Id"))
                 .andExpect(jsonPath("traceId").exists());
         mvc.perform(get("/api/v1/news").param("symbol", "005930").param("limit", "101"))
                 .andExpect(status().isBadRequest())

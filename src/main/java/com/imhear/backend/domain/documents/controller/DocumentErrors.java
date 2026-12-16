@@ -1,6 +1,7 @@
 package com.imhear.backend.domain.documents.controller;
 
 import com.imhear.backend.domain.documents.exception.DocumentFailure;
+import com.imhear.backend.global.error.ApiProblemCatalog;
 import com.imhear.backend.global.error.ApiProblems;
 import com.imhear.backend.global.error.GlobalExceptionHandler;
 import java.util.List;
@@ -14,6 +15,10 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @Order(0)
 @RestControllerAdvice(assignableTypes = DocumentController.class)
 class DocumentErrors extends GlobalExceptionHandler {
+    DocumentErrors(List<ApiProblemCatalog> catalogs) {
+        super(catalogs);
+    }
+
     @ExceptionHandler(DocumentFailure.class)
     ResponseEntity<Object> failure(DocumentFailure error, ServletWebRequest request) {
         return switch (error.reason()) {
