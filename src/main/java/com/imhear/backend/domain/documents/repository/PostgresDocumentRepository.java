@@ -4,6 +4,8 @@ import com.imhear.backend.domain.documents.domain.CompanyQuery;
 import com.imhear.backend.domain.documents.domain.DocumentQuery;
 import com.imhear.backend.domain.documents.dto.DocumentData;
 import com.imhear.backend.domain.documents.exception.DocumentFailure;
+import com.imhear.backend.domain.documents.exception.DocumentFailure.Reason;
+import com.imhear.backend.global.error.DatabaseFailures;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
@@ -95,13 +97,12 @@ public final class PostgresDocumentRepository implements DocumentRepository {
                 """,
                     parameters,
                     (rs, row) -> new DocumentData.Company(
-                            required(rs.getString("symbol"), 6), required(rs.getString("name"), 300)));
+                            required(rs.getString("symbol"), 6, Reason.COMPANY_RECORD_INVALID),
+                            required(rs.getString("name"), 300, Reason.COMPANY_RECORD_INVALID)));
         } catch (DataAccessException error) {
-            throw com.imhear.backend.global.error.DatabaseFailures.isTemporary(error)
-                    ? DocumentFailure.unavailable(error)
-                    : DocumentFailure.internal(error);
+            throw storeFailure(error);
         } catch (IllegalArgumentException error) {
-            throw DocumentFailure.invalidData(error);
+            throw DocumentFailure.invalidData(Reason.COMPANY_RECORD_INVALID, error);
         }
     }
 
@@ -117,25 +118,25 @@ public final class PostgresDocumentRepository implements DocumentRepository {
         }
         try {
             return jdbc.query(NEWS.formatted(after), parameters, (rs, row) -> {
-                String id = required(rs.getString("document_id"), 64);
-                if (!id.matches("[0-9a-f]{64}")) {
-                    throw new IllegalArgumentException("Invalid document identity");
-                }
+                String id = DocumentSourceValues.hash(rs.getString("document_id"), Reason.NEWS_DOCUMENT_ID_INVALID);
                 String summary = rs.getString("summary");
                 String type = rs.getString("summary_type");
-                if (summary != null && (summary.length() > 20000 || !"provider-search-snippet".equals(type))) {
-                    throw new IllegalArgumentException("Invalid search passage");
+                if (summary != null && summary.length() > 20000) {
+                    throw DocumentFailure.invalidData(Reason.NEWS_SUMMARY_TOO_LONG, null);
+                }
+                if (summary != null && !"provider-search-snippet".equals(type)) {
+                    throw DocumentFailure.invalidData(Reason.NEWS_SUMMARY_TYPE_INVALID, null);
                 }
                 return new DocumentData.News(
                         "naver-news:" + id,
                         query.symbol(),
                         rs.getString("company_name"),
-                        required(rs.getString("title"), 2000),
+                        required(rs.getString("title"), 2000, Reason.DOCUMENT_TITLE_INVALID),
                         instant(rs, "published_at"),
                         instant(rs, "last_collected_at"),
                         "naver-api-hub",
-                        DocumentSourceValues.url(rs.getString("original_url")),
-                        DocumentSourceValues.url(rs.getString("provider_url")),
+                        DocumentSourceValues.url(rs.getString("original_url"), Reason.NEWS_ORIGINAL_URL_INVALID),
+                        DocumentSourceValues.url(rs.getString("provider_url"), Reason.NEWS_PROVIDER_URL_INVALID),
                         revision(rs),
                         DocumentSourceValues.hash(rs.getString("fingerprint")),
                         summary,
@@ -145,11 +146,9 @@ public final class PostgresDocumentRepository implements DocumentRepository {
                         DocumentSourceValues.nullableHash(rs.getString("summary_content_hash")));
             });
         } catch (DataAccessException error) {
-            throw com.imhear.backend.global.error.DatabaseFailures.isTemporary(error)
-                    ? DocumentFailure.unavailable(error)
-                    : DocumentFailure.internal(error);
+            throw storeFailure(error);
         } catch (IllegalArgumentException error) {
-            throw DocumentFailure.invalidData(error);
+            throw DocumentFailure.invalidData(Reason.NEWS_RECORD_INVALID, error);
         }
     }
 
@@ -163,9 +162,9 @@ public final class PostgresDocumentRepository implements DocumentRepository {
         }
         try {
             return jdbc.query(DISCLOSURES.formatted(after), parameters, (rs, row) -> {
-                String receipt = required(rs.getString("receipt_no"), 14);
+                String receipt = required(rs.getString("receipt_no"), 14, Reason.DISCLOSURE_RECEIPT_NO_INVALID);
                 if (!receipt.matches("[0-9]{14}")) {
-                    throw new IllegalArgumentException("Invalid receipt");
+                    throw DocumentFailure.invalidData(Reason.DISCLOSURE_RECEIPT_NO_INVALID, null);
                 }
                 return new DocumentData.Disclosure(
                         "dart:" + receipt,
@@ -173,20 +172,32 @@ public final class PostgresDocumentRepository implements DocumentRepository {
                         query.symbol(),
                         DocumentSourceValues.corpCode(rs.getString("corp_code")),
                         rs.getString("company_name"),
-                        required(rs.getString("title"), 1000),
-                        rs.getObject("receipt_date", LocalDate.class),
+                        required(rs.getString("title"), 1000, Reason.DOCUMENT_TITLE_INVALID),
+                        receiptDate(rs),
                         instant(rs, "last_collected_at"),
                         "opendart",
                         "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=" + receipt,
                         revision(rs));
             });
         } catch (DataAccessException error) {
-            throw com.imhear.backend.global.error.DatabaseFailures.isTemporary(error)
-                    ? DocumentFailure.unavailable(error)
-                    : DocumentFailure.internal(error);
+            throw storeFailure(error);
         } catch (IllegalArgumentException error) {
-            throw DocumentFailure.invalidData(error);
+            throw DocumentFailure.invalidData(Reason.DISCLOSURE_RECORD_INVALID, error);
         }
+    }
+
+    private static DocumentFailure storeFailure(DataAccessException cause) {
+        return DatabaseFailures.isTemporary(cause)
+                ? DocumentFailure.unavailable(cause)
+                : DocumentFailure.queryFailed(cause);
+    }
+
+    private static LocalDate receiptDate(ResultSet rs) throws SQLException {
+        LocalDate date = rs.getObject("receipt_date", LocalDate.class);
+        if (date == null) {
+            throw DocumentFailure.invalidData(Reason.DISCLOSURE_DATE_INVALID, null);
+        }
+        return date;
     }
 
     private static String escapeLike(String value) {
@@ -204,7 +215,7 @@ public final class PostgresDocumentRepository implements DocumentRepository {
     private static int revision(ResultSet rs) throws SQLException {
         int value = rs.getInt("revision");
         if (value < 1) {
-            throw new IllegalArgumentException("Invalid revision");
+            throw DocumentFailure.invalidData(Reason.DOCUMENT_REVISION_INVALID, null);
         }
         return value;
     }
@@ -212,7 +223,7 @@ public final class PostgresDocumentRepository implements DocumentRepository {
     private static Instant instant(ResultSet rs, String column) throws SQLException {
         var value = optionalInstant(rs, column);
         if (value == null) {
-            throw new IllegalArgumentException("Missing timestamp");
+            throw DocumentFailure.invalidData(Reason.DOCUMENT_TIMESTAMP_INVALID, null);
         }
         return value;
     }
@@ -222,9 +233,9 @@ public final class PostgresDocumentRepository implements DocumentRepository {
         return value == null ? null : value.toInstant();
     }
 
-    private static String required(String value, int maximum) {
+    private static String required(String value, int maximum, Reason reason) {
         if (value == null || value.isBlank() || value.length() > maximum) {
-            throw new IllegalArgumentException("Invalid source field");
+            throw DocumentFailure.invalidData(reason, null);
         }
         return value;
     }

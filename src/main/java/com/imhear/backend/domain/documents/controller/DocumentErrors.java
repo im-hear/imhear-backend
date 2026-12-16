@@ -21,15 +21,15 @@ class DocumentErrors extends GlobalExceptionHandler {
 
     @ExceptionHandler(DocumentFailure.class)
     ResponseEntity<Object> failure(DocumentFailure error, ServletWebRequest request) {
-        return switch (error.reason()) {
-            case INVALID_QUERY -> invalid(
+        if (error.reason().isInvalidQuery()) {
+            return invalid(
                     error.field(),
                     "limit".equals(error.field()) ? "OUT_OF_RANGE" : "INVALID_VALUE",
                     error,
                     request,
                     HttpHeaders.EMPTY);
-            case UNAVAILABLE, INVALID_DATA, INTERNAL -> business(error, request);
-        };
+        }
+        return business(error, request);
     }
 
     @Override
@@ -48,7 +48,7 @@ class DocumentErrors extends GlobalExceptionHandler {
     private ResponseEntity<Object> invalid(
             String field, String code, Exception error, ServletWebRequest request, HttpHeaders headers) {
         String safeField =
-                switch (field) {
+                switch (field == null ? "request" : field) {
                     case "symbol", "limit", "cursor", "query" -> field;
                     default -> "request";
                 };
@@ -61,9 +61,10 @@ class DocumentErrors extends GlobalExceptionHandler {
                     default -> "요청 형식을 확인해주세요.";
                 };
         var response = ApiProblems.response(DocumentErrorCode.INVALID_DOCUMENT_QUERY, headers, error, request);
-        if (response != null)
+        if (response != null) {
             ((ProblemDetail) response.getBody())
                     .setProperty("fieldErrors", List.of(new DocumentProblem.FieldError(safeField, code, message)));
+        }
         return response;
     }
 }

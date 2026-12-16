@@ -36,15 +36,15 @@ class DocumentConfiguration {
     DocumentRepository disconnectedDocuments() {
         return new DocumentRepository() {
             public List<DocumentData.Company> companies(CompanyQuery query) {
-                throw DocumentFailure.unavailable(null);
+                throw DocumentFailure.disabled();
             }
 
             public List<DocumentData.News> news(DocumentQuery query) {
-                throw DocumentFailure.unavailable(null);
+                throw DocumentFailure.disabled();
             }
 
             public List<DocumentData.Disclosure> disclosures(DocumentQuery query) {
-                throw DocumentFailure.unavailable(null);
+                throw DocumentFailure.disabled();
             }
         };
     }

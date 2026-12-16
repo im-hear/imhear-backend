@@ -30,7 +30,8 @@ class PostgresDocumentRepositoryFailureTests {
                             any(SqlParameterSource.class),
                             org.mockito.ArgumentMatchers.<RowMapper<Object>>any());
             var store = new PostgresDocumentRepository(jdbc);
-            var expected = failure instanceof QueryTimeoutException ? "UNAVAILABLE" : "INTERNAL";
+            var expected =
+                    failure instanceof QueryTimeoutException ? "STORE_TEMPORARILY_UNAVAILABLE" : "STORE_QUERY_FAILED";
             for (Runnable read : List.<Runnable>of(
                     () -> store.companies(CompanyQuery.parse("삼성", 10)),
                     () -> store.news(DocumentQuery.parse(DocumentQuery.Kind.NEWS, "005930", 20, null)),
@@ -41,6 +42,34 @@ class PostgresDocumentRepositoryFailureTests {
                     org.assertj.core.api.Assertions.assertThat(error.getCause()).isSameAs(failure);
                 });
             }
+        }
+    }
+
+    @Test
+    void unclassifiedMappingFailuresKeepDatasetContextAndCause() {
+        var jdbc = mock(NamedParameterJdbcTemplate.class);
+        var cause = new IllegalArgumentException("private-source");
+        doThrow(cause)
+                .when(jdbc)
+                .query(
+                        anyString(),
+                        any(SqlParameterSource.class),
+                        org.mockito.ArgumentMatchers.<RowMapper<Object>>any());
+        var repository = new PostgresDocumentRepository(jdbc);
+        record Read(String reason, Runnable action) {}
+        var news = DocumentQuery.parse(DocumentQuery.Kind.NEWS, "005930", 20, null);
+        var disclosure = DocumentQuery.parse(DocumentQuery.Kind.DISCLOSURES, "005930", 20, null);
+        for (var read : List.of(
+                new Read("COMPANY_RECORD_INVALID", () -> repository.companies(CompanyQuery.parse("삼성", 10))),
+                new Read("NEWS_RECORD_INVALID", () -> repository.news(news)),
+                new Read("DISCLOSURE_RECORD_INVALID", () -> repository.disclosures(disclosure)))) {
+            assertThatThrownBy(read.action()::run).isInstanceOfSatisfying(DocumentFailure.class, error -> {
+                org.assertj.core.api.Assertions.assertThat(error.reason().name())
+                        .isEqualTo(read.reason());
+                org.assertj.core.api.Assertions.assertThat(error.code()).isEqualTo("DOCUMENT_DATA_INVALID");
+                org.assertj.core.api.Assertions.assertThat(error.getCause()).isSameAs(cause);
+                org.assertj.core.api.Assertions.assertThat(error.getMessage()).doesNotContain("private-source");
+            });
         }
     }
 }

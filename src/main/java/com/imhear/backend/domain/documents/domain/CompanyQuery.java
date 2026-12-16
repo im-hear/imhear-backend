@@ -1,16 +1,31 @@
 package com.imhear.backend.domain.documents.domain;
 
 import com.imhear.backend.domain.documents.exception.DocumentFailure;
+import com.imhear.backend.domain.documents.exception.DocumentFailure.Reason;
 import java.text.Normalizer;
 import java.util.Locale;
 
 public record CompanyQuery(String query, String term, String alias, int limit) {
     public static CompanyQuery parse(String query, int limit) {
-        if (query == null || query.length() > 100) throw DocumentFailure.invalid("query");
+        if (query == null || query.isBlank()) {
+            throw DocumentFailure.invalid(Reason.COMPANY_QUERY_EMPTY);
+        }
+        if (query.length() > 100) {
+            throw DocumentFailure.invalid(Reason.COMPANY_QUERY_TOO_LONG);
+        }
         String display = Normalizer.normalize(query, Normalizer.Form.NFKC).strip();
-        if (display.isEmpty() || display.length() > 100 || display.codePoints().anyMatch(Character::isISOControl))
-            throw DocumentFailure.invalid("query");
-        if (limit < 1 || limit > 100) throw DocumentFailure.invalid("limit");
+        if (display.isEmpty()) {
+            throw DocumentFailure.invalid(Reason.COMPANY_QUERY_EMPTY);
+        }
+        if (display.length() > 100) {
+            throw DocumentFailure.invalid(Reason.COMPANY_QUERY_TOO_LONG);
+        }
+        if (display.codePoints().anyMatch(Character::isISOControl)) {
+            throw DocumentFailure.invalid(Reason.COMPANY_QUERY_INVALID_CHARACTERS);
+        }
+        if (limit < 1 || limit > 100) {
+            throw DocumentFailure.invalid(Reason.PAGE_SIZE_OUT_OF_RANGE);
+        }
         String term = display.replaceAll("[\\p{javaWhitespace}\\p{Zs}]+", "").toLowerCase(Locale.ROOT);
         String alias = term;
         if (term.startsWith("네이버")) alias = "naver" + term.substring(3);

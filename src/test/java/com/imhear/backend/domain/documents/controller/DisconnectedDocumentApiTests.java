@@ -1,8 +1,12 @@
 package com.imhear.backend.domain.documents.controller;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.imhear.backend.domain.documents.domain.DocumentQuery;
+import com.imhear.backend.domain.documents.exception.DocumentFailure;
+import com.imhear.backend.domain.documents.repository.DocumentRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -14,6 +18,19 @@ import org.springframework.test.web.servlet.MockMvc;
 class DisconnectedDocumentApiTests {
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    DocumentRepository repository;
+
+    @Test
+    void disabledStoreIsDistinctFromTemporaryConnectionFailure() {
+        assertThatThrownBy(() -> repository.news(DocumentQuery.parse(DocumentQuery.Kind.NEWS, "005930", 20, null)))
+                .isInstanceOfSatisfying(DocumentFailure.class, error -> {
+                    org.assertj.core.api.Assertions.assertThat(error.reason().name())
+                            .isEqualTo("STORE_DISABLED");
+                    org.assertj.core.api.Assertions.assertThat(error.code()).isEqualTo("DOCUMENTS_UNAVAILABLE");
+                });
+    }
 
     @Test
     void databaseIsOptionalForStartupButNotReportedAsEmptySuccess() throws Exception {
