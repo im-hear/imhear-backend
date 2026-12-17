@@ -53,6 +53,13 @@ Swagger의 `Try it out` → `Execute`로 요청할 수 있습니다. 기본 실�
 실제 KIS 조회 결과를 보려면 [REST 데이터 연결 절차](docs/market-api.md#실제-kis-rest-데이터로-로컬-실행)를 따릅니다.
 문서는 `local` 프로필에서 기본 활성화하며, 다른 프로필에서는 `API_DOCS_ENABLED=true`일 때만 활성화합니다.
 
+## 회원 인증
+
+이 브랜치의 기본 인증은 이메일 확인 + 패스키다. 비밀번호 없이 가입·로그인하고,
+이메일 + 보관한 복구 코드로 복구한다. [API·보안·로컬 실행](docs/passkey-auth.md)을 따른다.
+프런트 접속은 RP ID가 일치하는 http://localhost:5173을 사용한다.
+Swagger만으로 OS 패스키 생성/인증을 대신할 수는 없다.
+
 ## 뉴스·공시 조회
 
 `GET /api/v1/news?symbol=005930`, `GET /api/v1/disclosures?symbol=005930`을 제공합니다.
