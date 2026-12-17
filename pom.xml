@@ -129,6 +129,11 @@
                 <version>${spotless.version}</version>
                 <configuration>
                     <java>
+                        <includes>
+                            <include>src/main/java/**/*.java</include>
+                            <include>src/test/java/**/*.java</include>
+                            <include>tools/**/*.java</include>
+                        </includes>
                         <palantirJavaFormat>
                             <version>${palantir-java-format.version}</version>
                             <style>PALANTIR</style>

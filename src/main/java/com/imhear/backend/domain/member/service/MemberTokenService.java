@@ -37,7 +37,7 @@ public class MemberTokenService {
         var previous = parse(value);
         var next = new RefreshHandle(previous.memberId(), previous.sessionId(), VerificationTokens.create());
         var grant = grants.rotate(previous, hash(previous), hash(next), policy);
-        com.imhear.backend.domain.member.dto.MemberProfile member;
+        MemberProfile member;
         try {
             member = members.profile(previous.memberId());
         } catch (BusinessException error) {
@@ -58,12 +58,14 @@ public class MemberTokenService {
         if (value == null) {
             return;
         }
+        RefreshHandle refresh;
         try {
-            var refresh = RefreshHandle.parse(value);
-            grants.revoke(refresh, hash(refresh));
+            refresh = RefreshHandle.parse(value);
         } catch (IllegalArgumentException error) {
-            /* 잘못된 쿠키는 삭제하되 정상 연결은 폐기하지 않는다. */
+            return;
         }
+        // 저장소의 실패까지 삼켜 로그아웃 성공으로 응답하지 않는다.
+        grants.revoke(refresh, hash(refresh));
     }
 
     public void logoutAll(MemberIdentity identity) {

@@ -1,140 +1,192 @@
-# 이메일 회원 공통 기반 (#31)
+# 회원 인증 API·토큰 관리 (#31)
 
-기준 develop d3407cb. 후속: [카카오 #32](https://github.com/im-hear/imhear-backend/issues/32), [구글 #33](https://github.com/im-hear/imhear-backend/issues/33).
+기준 브랜치: feat/#31-email-auth. 이메일 회원 기반을 Access Token + Refresh Token 방식으로 전환했다. 카카오 #32·구글 #33은 별도 작업이다.
 
-## 범위와 구조
+## 구현과 경계
 
-Spring Security·Argon2id·Redis 서버 세션을 사용한다. domain/member 안에 controller → service → repository, domain·dto·exception·config를 배치했다. 공통 보안 필터는 global/config에서 다른 도메인도 보호한다.
+- Spring Security Resource Server·Nimbus JOSE/JWT가 RSA 서명을 검증한다. Servlet 로그인 세션과 Spring Session 의존성은 제거했다.
+- Access Token은 서명 JWT, Refresh Token은 예측 불가능한 난수 토큰이다. 두 토큰은 서로 대체할 수 없다.
+- JWT를 검증한 뒤 Redis의 로그인 연결도 확인한다. 완전한 무상태 방식은 아니며 로그아웃·재사용 탐지의 즉시 폐기를 위해 요청당 Redis 확인을 의도적으로 수행한다.
+- MySQL은 회원·이메일 자격증명·이메일 인증, Redis는 토큰 회전·폐기·시도 제한을 담당한다. 기존 DATA MySQL·PostgreSQL과 계정/마이그레이션을 공유하지 않는다.
+- Controller → Service → Repository 계층, 기존 BusinessException·ApiProblemCatalog·ProblemDetail 계약을 재사용한다.
+- 프런트 폼·자동 갱신 연결, 운영 SMTP, 비밀번호 복구·패스키·MFA·소셜로그인·증권계좌 권한은 후속이다. 회원 로그인으로 키움 계좌·주문 권한이 생기지 않는다.
 
-회원·이메일 자격증명·인증 코드는 Spring Data JPA + Spring 소유 MySQL 전용 스키마에 저장한다. Flyway db/member와 member_schema_history는 DATA 소유 MySQL·PostgreSQL과 분리된다. OSIV=false, ddl-auto=validate이며 기존 테이블을 변경하지 않는다.
+## TTL와 설정
 
-이 단계는 백엔드 API다. 프런트 폼 연결, 비밀번호 복구, 패스키, OAuth2, MFA·계좌 권한은 후속이다. 로그인만으로 공유 키움계좌 접근·주문 권한을 부여하지 않는다.
+| 대상 | 기본값 | 동작 |
+| --- | --- | --- |
+| Access Token | 5분 | 만료 후 사용할 수 없으며 재발급해도 이미 발급한 토큰의 만료 시각은 바뀌지 않음 |
+| Refresh Token 미사용 | 30분 | 성공적인 회전에만 새 30분이 부여되며 최대 로그인 시각을 넘지 않음 |
+| 로그인 절대 수명 | 8시간 | 계속 갱신해도 연장되지 않으며 새 비밀번호 로그인 필요 |
+| 활성 로그인 연결 | 회원당 10개 | 기존 브라우저 재로그인은 그 브라우저의 이전 연결을 폐기 |
+| 이메일 인증 코드 | 15분 | 발급 브라우저·회원·발급 세대에 결합하고 한 번만 소비 |
+
+설정은 MEMBER_ACCESS_TOKEN_TTL=PT5M, MEMBER_REFRESH_TOKEN_IDLE_TTL=PT30M, MEMBER_LOGIN_ABSOLUTE_TTL=PT8H, MEMBER_MAX_LOGIN_SESSIONS=10이다. 초 단위로 설정하며 access는 1초~15분, refreshIdle ≥ access, absolute ≥ refreshIdle 및 30일 이하, 연결 수는 1~50 범위다. 잘못된 설정은 기동을 실패시킨다.
+
+Redis는 로그인 연결마다 절대 만료 시각의 EXPIREAT를 설정한다. 회전이 물리 TTL을 연장하지 않는다. 사용한 Refresh 해시는 재사용 탐지를 위해 절대 만료까지 남기며 논리적 미사용 만료도 매 요청마다 검사한다. 회원별 인덱스는 로그인 연결 조회/전체 폐기용이며 인덱스가 소실된 연결도 인증하지 않는다.
+
+전용 인증 Redis는 디스크 스냅샷과 AOF를 사용하지 않는다. 재시작·소실 시 재로그인한다. 이전 스냅샷으로 회전 상태를 되돌리는 복구를 하지 않는다. 비상 복구 시 MEMBER_TOKEN_NAMESPACE 버전을 바꿔 이전 연결이 되살아나지 않게 한다.
+
+## 보관·무결성·회전
+
+Access Token은 로그인/재발급 응답 JSON으로만 전달하고 프런트 메모리에 보관한다. API 요청은 Authorization: Bearer <access-token>이다. localStorage·sessionStorage·IndexedDB·서비스워커 캐시·URL·로그에 인증 토큰을 저장하지 않는다.
+
+Refresh Token은 256비트 SecureRandom 비밀값과 회원/연결 UUID를 조합한 불투명 토큰이다. 서버에는 용도를 구분한 SHA-256 해시만 남긴다. JWT로 파싱하거나 회원 식별자 부분만으로 인증하지 않는다.
+
+실서비스 쿠키는 __Host-IMHEAR_REFRESH: HttpOnly, Secure, SameSite=Strict, Path=/, Domain 없음이며 Max-Age는 남은 미사용 시간 이내다. __Host 접두어와 중복 쿠키 거절로 하위 도메인 쿠키 주입을 줄인다. 명시적 localhost 설정에서만 IMHEAR_REFRESH 및 Secure=false를 사용한다.
+
+Refresh 요청마다 Lua 한 번으로 현재 해시 비교 → 이전 해시 사용 처리 → 새 해시 저장 → 미사용 만료 갱신을 수행한다. 사용한 토큰이 다시 들어오면 해당 연결 전체를 폐기해 새 Access Token도 즉시 거절한다. 임의의 잘못된 비밀값은 정상 연결을 폐기하지 않는다.
+
+동일 토큰으로 동시 갱신하면 하나만 회전하고 나머지는 재사용으로 판단해 그 연결을 폐기한다. 클라이언트는 탭 내부 단일 Promise와 탭 간 조정(Web Locks/BroadcastChannel 등)으로 갱신을 한 번만 실행해야 한다. 응답 유실 후 같은 Refresh Token을 자동 재전송하지 않는다. 회전 응답이 유실되면 새 로그인으로 복구한다.
+
+## 서명과 키 교체
+
+RS256만 허용한다. 공개/개인 RSA 키는 최소 3072비트이며 서로 일치해야 한다. 발급 키 kid와 공개 JWKS의 kid를 검사한다. 공개 JWKS에 개인키가 있거나 중복/알 수 없는 kid·알고리즘·키 크기이면 기동을 실패시킨다.
+
+서명과 함께 typ=at+jwt, iss, 단일 aud, sub/sid/jti UUID, iat, nbf, exp, access TTL 상한을 검사한다. 시각 검증은 주입 Clock과 Spring validator로 일원화하며 기본 허용 오차는 0초다. 운영 서버는 시간 동기화가 필요하다. 토큰의 jku/x5u를 따라 외부 키를 가져오지 않고 설정된 공개 키만 사용한다. Google ID Token·Refresh Token·다른 서비스 JWT를 우리 API 인증으로 받지 않는다.
+
+MEMBER_JWT_ISSUER, MEMBER_JWT_AUDIENCE, MEMBER_JWT_KEY_ID, MEMBER_JWT_PRIVATE_KEY_FILE, MEMBER_JWT_PUBLIC_JWKS_FILE을 배포 환경에서 주입한다. 개인키는 읽기 제한된 secret 파일로 제공하고 앱이 자동 생성하지 않는다.
+
+키 교체는 새 공개 키를 모든 검증 서버에 먼저 배포 → 새 개인키/kid로 발급 전환 → 이전 토큰의 최장 TTL 경과 확인 → 이전 공개 키 제거 순서다. 현재 공개 키 집합은 기동 시 읽으므로 변경 후 재기동한다. 최대 8개 공개 키를 허용한다. 키 유출 시 이전 검증 키를 즉시 제거하고 필요하면 namespace 변경으로 전체 재로그인시킨다.
 
 ## API 계약
 
-먼저 GET /api/v1/auth/csrf로 세션 쿠키·토큰을 받고 JSON 쓰기에 X-CSRF-TOKEN을 보낸다. fetch는 credentials: include를 사용하고 인증 정보를 localStorage에 저장하지 않는다.
+모든 인증 쓰기는 먼저 GET /api/v1/auth/csrf로 CSRF 토큰을 받아 X-CSRF-TOKEN 헤더에 보낸다. CSRF는 HttpOnly·Secure·SameSite=Strict의 별도 __Host-IMHEAR_CSRF 쿠키와 검증한다. localhost는 IMHEAR_CSRF다. 이 쿠키는 로그인 증명이 아니다. 기존과 같이 상태 변경 요청의 CSRF 보호를 유지한다.
 
-| 메서드·경로 | 요청 | 정상 응답 |
+브라우저는 credentials: include를 사용한다. SameSite=Strict를 유지할 수 있게 프런트와 API를 같은 사이트에 배치하며 /api 동일 origin 프록시를 권장한다. 서로 무관한 도메인 배포에서는 이 쿠키 정책이 동작하지 않는다. 로그인·갱신·로그아웃에서는 CSRF 쿠키를 폐기하므로 다음 쓰기 전에 CSRF를 다시 받는다. 가입 이메일 인증은 CSRF 쿠키의 브라우저 증거에 결합한다. 전환 전 세션에 결합된 이메일 코드는 재발급해야 한다.
+
+| 메서드·경로 | 요청·인증 | 성공 |
 | --- | --- | --- |
 | GET /api/v1/auth/csrf | 없음 | 200: headerName, token |
-| POST /api/v1/auth/register | email, password, displayName, termsAccepted=true, privacyAccepted=true, investmentProfileConsent | 202 빈 본문 |
-| POST /api/v1/auth/email-verifications | email | 202 빈 본문 |
-| POST /api/v1/auth/email-verifications/confirm | token, password(가입 화면에서 정한 비밀번호 확정) | 204 |
-| POST /api/v1/auth/login | email, password | 200 회원 프로필·교체된 세션 쿠키 |
-| GET /api/v1/members/me | 인증 세션 | 200 회원 프로필 |
-| POST /api/v1/auth/logout | 인증 세션·새 CSRF | 204 세션 폐기 |
+| POST /api/v1/auth/register | email, password, displayName, termsAccepted=true, privacyAccepted=true, investmentProfileConsent + CSRF | 202 빈 본문 |
+| POST /api/v1/auth/email-verifications | email + CSRF | 202 빈 본문 |
+| POST /api/v1/auth/email-verifications/confirm | token, password(확정) + 발급 브라우저 CSRF | 204 |
+| POST /api/v1/auth/login | email, password + CSRF | 200 TokenResponse + Refresh 쿠키 |
+| POST /api/v1/auth/refresh | Refresh 쿠키 + CSRF. 본문에 Refresh Token을 받지 않음 | 200 TokenResponse + 교체된 Refresh 쿠키 |
+| GET /api/v1/members/me | Bearer Access Token | 200 MemberProfile |
+| POST /api/v1/auth/logout | Refresh 쿠키 + CSRF | 204, 현재 연결 폐기·쿠키 삭제 |
+| POST /api/v1/auth/logout-all | Bearer Access Token + CSRF | 204, 현재 회원 전체 연결 폐기 |
 
-프로필은 id·email·displayName·investmentProfileConsent다. 클라이언트 userId 대신 세션 회원을 조회한다. 투자성향 미동의는 false만 저장하며 설문·자산 정보를 수집하지 않는다. 투자금·설문 답변·계좌는 회원 테이블에 넣지 않는다. 비밀번호는 별도 email_credentials에 두므로 비밀번호 없는 소셜 회원을 동일한 회원 식별자로 확장할 수 있다. 소셜의 provider+subject 연결과 이메일 확인·계정 연결은 #32/#33에서 별도 검증한다.
+로그인·갱신 응답 예시는 다음과 같다. 실제 토큰/UUID를 문서에 기록하지 않는다.
 
-이메일은 ASCII 주소·소문자 기준으로 정규화한다. 비밀번호는 15~128자이며 공백·붙여넣기를 허용하고 trim하지 않는다. 이름은 2~30자다. 필수 동의를 검사하고 동의 시각을 저장한다. 공개 서비스 전 실제 약관 버전·변경 동의 흐름은 별도 확정해야 한다.
+    {
+      "accessToken": "<access-token>",
+      "tokenType": "Bearer",
+      "expiresIn": 300,
+      "expiresAt": "<UTC instant>",
+      "refreshExpiresAt": "<UTC instant>",
+      "sessionExpiresAt": "<UTC instant>",
+      "member": {
+        "id": "<member UUID>",
+        "email": "<verified email>",
+        "displayName": "<name>",
+        "investmentProfileConsent": false
+      }
+    }
 
-## 인증과 동시성
+Refresh Token 원문은 JSON에 포함하지 않는다. expiresIn은 이 JWT의 발급 시각 기준 초이며 expiresAt이 최종 만료 시각이다. refreshExpiresAt은 미사용 만료, sessionExpiresAt은 연장되지 않는 절대 만료다.
 
-PENDING → ACTIVE는 이메일 인증 성공 시에만 가능하다. 인증 전 로그인·없는 이메일·틀린 비밀번호는 동일한 401이다.
+로그인·refresh·logout에는 이전 Access Token 헤더를 보내지 않는다. 이 경로는 만료된 Access Token이 재발급을 막지 않게 Bearer 처리를 하지 않는다. logout-all은 예외로 유효한 Bearer가 필요하다. 개인 API는 Refresh 쿠키나 이전 IMHEAR_SESSION 쿠키만으로 접근할 수 없다.
 
-인증 코드는 SecureRandom 32바이트의 URL-safe 43자다. 메일에서 복사해 단일 입력란에 붙여넣는다. URL 쿼리에 코드를 넣지 않는다. DB에는 SHA-256 해시·회원·발급 세대·세션 결합 해시·15분 만료·사용 시각만 저장하며 용도는 전용 테이블로 분리된다.
+401 이후 클라이언트는 갱신을 한 번만 조정해 시도하고 실패하면 메모리 토큰을 버리고 로그인으로 이동한다. 모든 401을 무한 재시도하지 않는다. 403 CSRF는 새 토큰 안내와 구분하며 금융 쓰기 요청을 자동 재실행하지 않는다.
 
-재발급은 회원 잠금 아래 발급 세대를 올려 이전 코드를 무효화한다. 확인은 회원 → 코드 순서로 잠그며 잠금 전에는 ID만 조회해 오래된 엔티티 상태를 재사용하지 않는다. 코드 소비·비밀번호 확정·활성화는 같은 MySQL 트랜잭션이다. 다른 브라우저에서는 인증 메일을 재발급해야 한다. 확인 요청에서 비밀번호를 확정해 타인이 미리 등록한 비밀번호가 활성화되는 계정 선점 문제를 막는다. 프런트는 가입 중 비밀번호를 메모리에만 유지하고 확인 요청 후 폐기한다.
+## 회원·이메일 규칙
 
-중복 이메일 가입은 같은 202이고 기존 비밀번호·동의를 덮어쓰지 않는다. 동시 unique 충돌 중 uk_member_email만 동일하게 처리하며 다른 무결성 오류는 내부 오류다. 없는/이미 인증한 이메일의 재발급도 같은 202다.
+회원 정보·이메일 자격은 별도 JPA Entity다. 이메일은 ASCII 주소를 소문자로 정규화하고 바깥 공백을 제거한다. 비밀번호는 15~128자이며 trim하지 않는다. Argon2id는 salt 16바이트·결과 32바이트·메모리 19,456 KiB·반복 2·병렬도 1이다. 없는 이메일에도 더미 해시를 검증하며 해시 계산은 DB 트랜잭션 밖이다.
 
-가입·확인의 해시 계산과 SMTP는 DB 트랜잭션 밖이다. 로그인도 자격증명 조회 트랜잭션이 끝난 후 해시를 검증해 JDBC 연결을 점유하지 않는다. SMTP 실패 시 PENDING 회원은 유지하고 503을 반환하므로 재발급으로 복구한다. 메일 Outbox·자동 재전송은 이번 단계에서 보장하지 않는다.
+PENDING → ACTIVE는 이메일 확인 단계에서 비밀번호를 확정하며 전이한다. 인증 코드는 해시·회원·발급 세대·브라우저 증거·만료·사용 시각을 보관한다. 회원 → 코드 순으로 잠그고 소비·비밀번호 확정·활성화는 같은 MySQL 트랜잭션이다. 재발급은 이전 세대를 무효화한다. 미리 타인의 이메일로 등록한 비밀번호가 그대로 활성화되지 않게 한다.
 
-## 보안 정책
+가입/재발급은 계정 존재 여부와 관계없이 202를 반환한다. 기존 자격증명/동의를 덮어쓰지 않는다. MySQL의 uk_member_email 및 members.uk_member_email 제약만 확인된 중복으로 처리하고 다른 DB 오류는 내부 오류로 둔다.
 
-- Argon2id: salt 16바이트, 결과 32바이트, 메모리 19,456 KiB, 반복 2, 병렬도 1. Bouncy Castle 구현을 사용하며 없는 이메일도 더미 해시를 검증한다.
-- 로그인 시 세션 ID를 교체하고 SecurityContextRepository에 명시적으로 저장한다. 세션에는 MemberIdentity(id)·ROLE_MEMBER만 넣고 이메일·비밀번호 해시·Entity를 넣지 않는다.
-- Redis 세션: 30분 미사용 시 만료. 로그아웃은 서버 세션을 폐기한다. Redis 소실 시 재로그인이 필요하다.
-- IMHEAR_SESSION 쿠키: Path=/, HttpOnly, SameSite=Lax, 기본 Secure. 명시적 localhost 개발 설정만 Secure=false다.
-- 로그인 후 이전 CSRF는 폐기된다. 다시 CSRF를 받아야 로그아웃 등 쓰기가 가능하다.
-- 공개 GET은 시세·뉴스·공시·기업 검색·health·활성화한 Swagger·CSRF다. 나머지는 인증을 요구한다. 운영에서는 API_DOCS_ENABLED=false를 유지한다.
-- CORS는 APP_ALLOWED_ORIGINS의 명시적 origin만 허용한다. X-Forwarded-For를 직접 신뢰하지 않는다. 프록시를 도입할 때 ingress 신뢰 정책·외부 origin·HTTPS를 별도로 검증한다.
-- 인증 JSON은 Content-Length와 무관하게 16 KiB 상한이다. 비밀번호·토큰·사용자 원문을 로그·오류에 넣지 않는다.
-- 필터의 401/403도 공통 ApiProblems writer로 ProblemDetail·no-store·traceId를 제공한다. Redis 오류를 빈 성공으로 바꾸지 않는다.
+필수 동의 시각을 보관하며 실제 약관 버전 관리 정책은 별도 확정 대상이다. 투자성향 미동의는 false만 보관하고 설문·자산 정보를 수집하지 않는다. SMTP는 DB 커밋 뒤 전송한다. 실패 시 PENDING 회원은 유지하고 재발급으로 복구한다. 메일 Outbox는 후속이다.
 
-## 공유 시도 제한
+## 시도 제한·오류·복구
 
-Redis 원자적 고정 구간 카운터를 사용한다. 이메일/IP 원문 대신 해시 키를 쓰며 모든 인스턴스에서 같은 namespace를 사용한다.
-
-| 작업 | IP | 이메일 |
+| 작업 | IP 제한 | 이메일 제한 |
 | --- | --- | --- |
 | 로그인 | 15분 50회 | 15분 10회 |
-| 가입 | 1시간 20회 | 1시간 3회 |
-| 재발급 | 1시간 20회 | 1시간 3회 |
-| 코드 확인 | 15분 20회 | 없음 |
+| 가입·재발급 | 각각 1시간 20회 | 각각 1시간 3회 |
+| 이메일 코드 확인 | 15분 20회 | 없음 |
 | CSRF 발급 | 15분 120회 | 없음 |
+| Refresh·로그아웃 | 각각 15분 60회 | 없음 |
+| 전체 로그아웃 | 1시간 10회 | 없음 |
 
-429는 기다린 뒤 사용자 재시도이며 자동 재전송하지 않는다. 제한 저장소 장애 시 503으로 중단한다. 프록시 뒤에서는 신뢰할 클라이언트 IP 전달 정책을 먼저 구성한다.
+IP 원문·이메일 대신 해시 키와 공유 Redis 원자적 카운터를 사용한다. X-Forwarded-For를 직접 신뢰하지 않으며 신뢰할 프록시 정책은 배포 시 설정한다.
 
-## 오류
-
-MemberError는 HTTP 독립 enum, MemberApiError는 HTTP·한국어 안내·재시도 정책 enum이다. ApiProblemCatalog에 등록하며 도메인별 Advice를 반복 생성하지 않는다.
-
-| 코드 | HTTP | 사용자 행동 |
+| 코드 | HTTP | 행동 |
 | --- | --- | --- |
-| MEMBER_INPUT_INVALID / INVALID_REQUEST | 400 | 입력 확인 |
+| INVALID_REQUEST / MEMBER_INPUT_INVALID | 400 | 입력 확인 |
 | EMAIL_VERIFICATION_INVALID | 400 | 코드 재발급 |
 | AUTHENTICATION_FAILED | 401 | 이메일·비밀번호 확인 |
-| AUTHENTICATION_REQUIRED / MEMBER_NOT_ACTIVE | 401 | 로그인 |
-| CSRF_REJECTED | 403 | CSRF 새로 발급 |
-| ACCESS_DENIED | 403 | 권한 확인 |
-| AUTH_RATE_LIMITED | 429 | 대기 후 재시도 |
-| AUTH_REQUEST_TOO_LARGE | 413 | 요청 축소 |
+| AUTHENTICATION_REQUIRED | 401 | 로그인 |
+| ACCESS_TOKEN_INVALID | 401 | 조정된 갱신 1회 또는 로그인 |
+| REFRESH_TOKEN_INVALID / REFRESH_TOKEN_REUSED | 401 | 쿠키 삭제·새 로그인 |
+| MEMBER_NOT_ACTIVE | 401 | 새 로그인, 해당 회원 연결 폐기 |
+| CSRF_REJECTED / ACCESS_DENIED | 403 | CSRF·권한 확인 |
+| AUTH_REQUEST_TOO_LARGE | 413 | 16 KiB 이하 요청 |
+| AUTH_RATE_LIMITED / AUTH_SESSION_LIMIT | 429 | 대기 또는 기존 로그인 종료 |
 | AUTH_SERVICE_UNAVAILABLE | 503 | 상태 확인 후 사용자 재시도 |
-| INTERNAL_ERROR | 500 | 원문 없는 traceId로 조사 |
+| INTERNAL_ERROR | 500 | traceId로 운영 조사 |
 
-모든 인증 오류 retryable=false다. DB 문법·스키마·미분류 오류는 기존 공통 500/503 분류를 유지한다.
+retryable=false, no-store, application/problem+json, traceId를 유지한다. JWT 서명·클레임 실패와 필터 401/403도 공통 writer를 사용한다. Redis 연결/timeout만 503으로 번역하고 구현·미분류 실패는 500이다. 인증 상태 저장소 장애 시 허용으로 폴백하지 않는다. API 응답 실패만으로 로그인/폐기가 확정됐다고 판단하지 않는다.
 
-## 로컬 실행
+## 로컬 실행·검증
 
-JDK 21과 Docker Desktop을 준비한다.
+JDK 21·Docker Desktop을 준비한다.
 
     ./tools/member-local.ps1 Start
     ./tools/member-local.ps1 Test
     ./tools/member-local.ps1 Run
 
-Start는 추적하지 않는 .env.auth.local에 랜덤 로컬 비밀번호를 만들고 전용 MySQL(13316)·Redis(16389)·Mailpit(SMTP 11035, 메일함 18035)을 시작한다. 기존 DATA 데이터를 삭제하지 않는다. 이미지·볼륨 디스크 위치는 Docker Desktop의 기존 설정을 따른다.
+Start/Run은 로컬 키가 모두 없을 때만 JDK 도구로 var/auth-keys/private.pem·public.json을 생성한다. 기존 키는 덮어쓰지 않는다. 키 일부가 없으면 실패하며 자동 복구로 다른 키를 만들지 않는다. 앱 자체는 키를 생성하지 않는다. var와 .env.*는 Git·Docker 빌드 컨텍스트에서 제외된다.
 
-메일함: http://127.0.0.1:18035 · Swagger: http://127.0.0.1:8080/swagger-ui/index.html
+수동 로컬 키 생성:
 
-Swagger에서는 CSRF API를 Execute한 뒤 token 값을 복사하고 Authorize의 csrf 항목에 넣는다. 로그인 후에는 CSRF를 다시 발급해 Authorize 값을 갱신한다. 프런트는 동일 origin /api 프록시를 권장한다. Mailpit은 외부 메일을 발송하지 않는다. 외부 사용자 인증 전 운영 SMTP/TLS·발신 도메인·인증 정보를 안전한 환경 변수로 연결해야 한다.
+    java tools/GenerateMemberJwtKeys.java var/auth-keys local-active
 
-기본 member.enabled=false는 회원 DB 없이 공개 조회를 실행하기 위한 설정이다. 개인 API의 인증 요구는 계속 유지된다.
+MySQL 13316, Redis 16389, Mailpit SMTP 11035·메일함 http://127.0.0.1:18035를 사용한다. Docker 디스크 위치는 기존 Docker Desktop 설정을 따른다. 외부 메일은 운영 SMTP/TLS·발신 도메인 설정 후 검증한다.
 
-## 검증·성능 계획
+Swagger http://127.0.0.1:8080/swagger-ui/index.html에서 CSRF 발급 → Authorize의 csrf에 붙여넣기 → 로그인 → 응답 accessToken을 Authorize의 accessToken에 입력한다. 로그인/갱신 후 csrf도 다시 발급해 갱신한다.
 
-기준선 d3407cb: verify 246개, 실패 0, 환경 의존 skip 29. 새 통합 검사는 전용 imhear_member_test, Redis DB 15 실행별 namespace, 실제 Mailpit 메일 조회를 사용한다. 공유 DB truncate/drop·Redis flush를 하지 않는다. 일반 verify에서는 인프라 통합만 미실행, CI에서는 전용 서비스를 띄워 실행한다.
+일반 실행의 member.enabled=false는 공개 시세·뉴스·공시 조회용이다. 개인 API를 개방하거나 서명 키를 임의 생성하지 않는다. 기존 세션 쿠키는 더 이상 인증에 사용하지 않는다.
 
-정상 가입→메일→인증→로그인→me→로그아웃, 미인증 거절, 세션 교체·재사용 차단, CSRF 교체, 만료·재발급·경쟁 인증 1회 성공, 중복 가입 자격증명 보존, 필수 동의와 시도 제한을 확인한다.
+## 검증할 보안 조건과 한계
 
-신규 성능은 localhost에서 로그인·me의 p50/p95를 기록한다. 초기 확인 목표는 로그인 p95 1.5초, 회원 조회 p95 250ms다. 전체 서비스 SLA가 아니며 배포 환경에서 동시성·Argon2 CPU/메모리 용량을 재측정해야 한다.
+실제 MySQL·Redis·메일 HTTP 흐름, 서명 위조/none/잘못된 iss·aud·typ·UUID·시각·수명 거절, 키 교체, 원자 회전·재사용·동시 갱신·사용자 격리·TTL·로그아웃·전체 폐기·Redis 소실을 검증한다. 테스트는 격리된 DB와 실행별 namespace를 사용한다. 반복 실행을 위해 해당 실행 소유 시도 제한 키만 정리하고 공유 Redis flush/DB truncate를 하지 않는다.
 
-## 검증 기록
+JWT의 서명은 무결성 검증이며 암호화가 아니다. payload에 개인정보·비밀번호·계좌·외부 API 비밀을 넣지 않는다. Bearer Token을 탈취하면 유효한 연결과 TTL 안에서 사용할 수 있으므로 HTTPS, 프런트 XSS 방어, 비밀 관리·감사가 필요하다. 키/인증 서버 전체가 침해되거나 외부 인프라가 잘못 구성된 상황까지 안전함을 보장하지 않는다. 주문은 별도의 사용자 승인·소유권 검증을 거쳐야 한다.
 
-2026-12-17 Windows JDK 21·실제 MySQL 8.4/Redis 7.2/Mailpit: 회원 집중 검사 21개 통과. 단일 동시성, 준비 2회 후 15표본에서 로그인 p50 80ms/p95 105ms, 내 정보 p50 19ms/p95 20ms. 신규 목표 이내이며 변경 전 기능은 없었으므로 기존 대비 성능 향상으로 표현하지 않는다.
+참고: Spring Security Resource Server JWT, Spring CSRF CookieCsrfTokenRepository, RFC 9700 §4.14.2, RFC 8725.
 
-### 마이그레이션
-
-V1 회원·인증 코드 기반 → V2 발급 세션 결합(이전 코드는 무효화 후 재발급) → V3 비밀번호 자격 분리(기존 해시 복사 후 회원 테이블의 비밀번호 컬럼 제거). 이미 적용된 마이그레이션 파일을 수정하지 않는다. 앱을 정지한 상태에서 마이그레이션 후 새 버전을 기동하며 V3 적용 후 이전 바이너리를 다시 기동하지 않는다. 롤백은 DB 백업 복원 또는 명시적 후속 마이그레이션으로 수행한다.
-
-### 최종 검증 (2026-12-17)
+## 검증 기록 (2026-12-17)
 
 | 검사 | 환경·명령 | 결과 |
 | --- | --- | --- |
-| 전체 회귀 | Windows JDK 21, 실제 MySQL·Redis·Mailpit 및 격리 PostgreSQL, Maven clean verify | 총 273개 중 256개 실행 통과, 기존 시세/Kafka 등 환경 의존 17개 제외 |
-| 회원 통합 | 실제 HTTP·MySQL·Redis·SMTP, MemberIntegrationTests | 13개 실행 통과 |
-| Linux | Dockerfile 내부 Maven verify 및 최종 이미지 빌드 | 통과. 외부 인프라를 주입하지 않는 이미지 빌드에서는 통합 42개 제외 |
-| 로그인 지연 | localhost, 동시성 1, 준비 2회·측정 15회 | p50 70ms, p95 85ms |
-| 회원 조회 지연 | 같은 조건 15회 | p50 20ms, p95 25ms |
-| 실행 설정 | PowerShell 파서·YAML 파서, 실제 member-local.ps1 Start | 통과 |
+| 전체 회귀 | Windows JDK 21, 실제 MySQL·Redis·SMTP·격리 PostgreSQL, Maven verify | 297개 중 280개 실행 통과, 기존 시세/Kafka 환경 의존 17개 제외 |
+| JWT·회원 검사 | domain.member의 실제 통합·암호·쿠키·구조 검사 | 51개, 실패/제외 없음 |
+| Linux 이미지 | Dockerfile 내부 verify·최종 이미지 빌드 | 통과. 외부 인프라 없는 이미지 빌드에서는 통합 54개 제외 |
+| 실제 패키지 | 로컬 생성 RSA 키 + 실행 JAR, 별도 loopback 포트 | 가입·메일 확인·로그인·Bearer 조회·쿠키만 접근 거절·회전·로그아웃 즉시 폐기 통과 |
+| 키 보존 | 기존 키 폴더에 생성 도구 재실행 | 덮어쓰기 거절, 기존 개인키 해시 불변 |
+| 실행 설정 | 로컬 Start, PowerShell 파서, compose/CI YAML 파서 | 통과 |
 
-기능 기준 커밋 929eecd와 자격 분리 커밋 9f67320을 구분했다. 로컬 Test 명령은 회원 인프라를 사용한다. 뉴스·공시 PostgreSQL 통합은 기존 문서의 DOCUMENTS_TEST_* 연결 설정을 추가하거나 CI의 격리 환경에서 실행한다. 원격 CI 성공은 이 로컬 결과와 별도이며 PR 실행 결과로 확인한다.
+회원 검사 구성: 실제 HTTP/DB 17개, 실제 Redis 회전 8개, JWT 암호/클레임/키 9개, 토큰 경계 3개, 보안 API 7개, 순수 회원 규칙 4개, 시도 제한 2개, 계층 1개다. 원격 CI 성공은 로컬 검증과 별도이며 PR 실행 결과로 확인한다.
 
-### 구현 중 확인한 경계
+### 성능
 
-- 공유 기본키의 EmailCredential에 ID를 미리 넣으면 Spring Data가 merge 경로를 선택해 Hibernate의 null identifier 오류가 발생했다. 새 자격은 ID를 비우고 persist한 뒤 MapsId로 회원 ID를 파생하도록 수정했고 실제 가입 테스트로 확인했다.
-- MySQL의 unique 오류는 uk_member_email 또는 members.uk_member_email로 전달됐다. 이 두 제약명만 중복 가입으로 처리하고 알 수 없는 무결성 오류는 내부 오류로 남긴다.
-- Redis 카운터를 재사용하면 이전 테스트의 제한이 다음 실행에 남는다. 실행별 namespace와 테스트 DB 15를 사용하며 flush로 공유 상태를 지우지 않는다.
-- 기존 MVC 예외 테스트는 새 필터에서 먼저 거절됐다. 유효한 테스트 사용자와 CSRF를 넣어 원래 400/405/500 검증을 유지했다. 보안 필터를 비활성화하거나 기대 상태를 낮추지 않았다.
-- 사전 가입한 비밀번호가 이메일 소유자의 확인만으로 활성화되지 않게 확인 단계에서 비밀번호를 확정한다. 코드의 세션 결합·만료·재발급·경쟁 소비도 함께 검사했다.
-- Redis 연결/timeout만 503으로 번역하고 스크립트·미분류 DataAccessException은 500으로 남긴다. 메일도 전달·인증 장애와 메시지 구성 결함을 구분한다.
+localhost·동시성 1·준비 2회·측정 15회, 같은 실제 DB/Redis 환경의 최종 관측값이다.
+
+| 시나리오 | p50 | p95 | 초기 확인 목표 |
+| --- | --- | --- | --- |
+| 로그인 | 79ms | 91ms | p95 1,500ms 미만 |
+| Access Token 재발급 | 20ms | 23ms | p95 250ms 미만 |
+| 현재 회원 조회 | 15ms | 16ms | p95 250ms 미만 |
+
+이전 세션 구현의 참고 관측값은 로그인 p95 85ms·회원 조회 p95 25ms였다. JWT 서명·즉시 폐기 조회를 추가한 변경이며 서로 다른 실행 시점/배경 부하의 작은 차이를 성능 향상으로 주장하지 않는다. 이번 측정은 단일 사용자 초기 예산 확인이며 운영 동시성·대용량·HA 성능 검증은 별도다.
+
+### 확인한 실패 경계
+
+- Nimbus 기본 시스템 시각과 주입 Clock의 이중 검증을 피하고 서명 처리와 Spring의 필수 클레임/시각 validator를 명시적으로 분리했다. 만료·nbf·iat·필수 클레임 누락 거절을 검사한다.
+- 폐기 저장소의 예외를 잘못된 토큰 형식과 함께 삼켜 성공으로 응답하지 않는다. 파싱 실패만 제한적으로 처리한다.
+- Swagger의 security 배열은 OR이므로 logout-all의 Bearer와 CSRF를 같은 객체에 넣어 AND로 표현하고 실제 스키마를 검사한다.
+- 인증 Redis는 회전 상태를 과거로 복원하지 않는다. HA/복구 방식을 변경할 때에는 상태 역행·재사용 차단·전체 재로그인 정책을 다시 검증한다.
+- 로컬 도구는 초기화용 MySQL root 비밀번호를 애플리케이션 JVM에 전달하지 않는다. 런타임은 회원 전용 DB 계정을 사용한다.

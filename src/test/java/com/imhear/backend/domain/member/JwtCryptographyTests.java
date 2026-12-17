@@ -120,4 +120,48 @@ class JwtCryptographyTests {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(keys.toString()).isEqualTo("MemberJwtKeys[redacted]");
     }
+
+    @Test
+    void missingRequiredClaimsAreRejectedEvenWithAValidSignature() {
+        for (String field : List.of("exp", "iat", "nbf", "sub", "sid", "jti", "iss", "aud")) {
+            var invalid = claims().claims(values -> values.remove(field)).build();
+            assertThatThrownBy(() -> decoder.decode(sign(invalid, "at+jwt"))).isInstanceOf(JwtException.class);
+        }
+    }
+
+    @Test
+    void publicRsaKeyCannotBeUsedAsAHmacSigningSecret() throws Exception {
+        var valid = com.nimbusds.jwt.SignedJWT.parse(sign(claims().build(), "at+jwt"));
+        var confused = new com.nimbusds.jwt.SignedJWT(
+                new com.nimbusds.jose.JWSHeader.Builder(JWSAlgorithm.HS256)
+                        .keyID(settings.keyId())
+                        .type(new com.nimbusds.jose.JOSEObjectType("at+jwt"))
+                        .build(),
+                valid.getJWTClaimsSet());
+        confused.sign(new com.nimbusds.jose.crypto.MACSigner(
+                keys.signing().toRSAPublicKey().getEncoded()));
+        assertThatThrownBy(() -> decoder.decode(confused.serialize())).isInstanceOf(JwtException.class);
+    }
+
+    @Test
+    void invalidKeyConfigurationDoesNotLeakKeyMaterialInItsFailure() throws Exception {
+        var directory = java.nio.file.Files.createTempDirectory("imhear-invalid-key-");
+        var path = directory.resolve("public.json");
+        java.nio.file.Files.writeString(path, "private-marker-not-a-real-key");
+        var invalid = new MemberTokenSettings(
+                settings.issuer(),
+                settings.audience(),
+                settings.keyId(),
+                settings.privateKeyFile(),
+                path.toString(),
+                settings.accessTtl(),
+                settings.refreshIdleTtl(),
+                settings.absoluteTtl(),
+                settings.maxSessions(),
+                settings.namespace());
+        assertThatThrownBy(() -> MemberJwtKeys.load(invalid))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Invalid member JWT key configuration")
+                .hasNoCause();
+    }
 }

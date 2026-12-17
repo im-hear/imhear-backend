@@ -67,7 +67,7 @@ jobs:
             -e MYSQL_DATABASE=imhear_member_test -e MYSQL_USER=imhear_member \
             -p 127.0.0.1:13316:3306 mysql:8.4
           docker run -d --name imhear-member-redis-ci -p 127.0.0.1:16389:6379 \
-            redis:7.2-alpine redis-server --requirepass "$redis_password"
+            redis:7.2-alpine redis-server --save "" --appendonly no --requirepass "$redis_password"
           docker run -d --name imhear-member-mail-ci -p 127.0.0.1:11035:1025 \
             -p 127.0.0.1:18035:8025 axllent/mailpit:v1.34.1
           ready=false

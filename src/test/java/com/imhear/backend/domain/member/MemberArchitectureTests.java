@@ -10,7 +10,26 @@ class MemberArchitectureTests {
     void memberLayersDoNotBypassTheServiceOrReferenceControllersBackwards() {
         var classes = new ClassFileImporter()
                 .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                .importPackages("com.imhear.backend.domain.member");
+                .importPackages("com.imhear.backend.domain.member", "com.imhear.backend.global.config");
+        noClasses()
+                .that()
+                .resideInAnyPackage("..member..", "..global.config..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("org.springframework.session..")
+                .check(classes);
+        for (String forbidden : java.util.List.of(
+                "jakarta.servlet.http.HttpSession",
+                "org.springframework.security.web.context.HttpSessionSecurityContextRepository",
+                "org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository")) {
+            noClasses()
+                    .that()
+                    .resideInAnyPackage("..member..", "..global.config..")
+                    .should()
+                    .dependOnClassesThat()
+                    .haveFullyQualifiedName(forbidden)
+                    .check(classes);
+        }
         noClasses()
                 .that()
                 .resideInAPackage("..member.controller..")

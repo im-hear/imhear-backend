@@ -56,9 +56,13 @@
 - 최신 요구사항의 이메일·비밀번호 가입/복구와 선택적 패스키 등록·기본 로그인 흐름을 따른다.
   카카오 로그인 등 별도 정책을 임의로 기본 인증으로 바꾸지 않는다.
 - 비밀번호는 요구된 Argon2id와 검증된 라이브러리를 사용한다. 해시 파라미터·시도 제한·로그 정책을 명시한다.
-- Spring Security와 서버 세션을 사용한다. 세션 ID 회전, Secure/HttpOnly/SameSite 쿠키,
-  상태 변경 CSRF 보호, 명시적 CORS, 로그아웃·복구 시 세션 무효화를 확인한다.
-- 이메일 인증/복구 토큰과 WebAuthn challenge는 용도·사용자/세션·만료에 묶어 일회 처리한다.
+- Spring Security Resource Server + RSA JWT Access Token·불투명 Refresh Token을 사용한다. 상세 계약은 [회원 인증 API·토큰 관리](../member-auth.md)를 따른다. Servlet 세션을 로그인 증명으로 다시 도입하지 않는다.
+- Access Token은 프런트 메모리·Authorization Bearer, Refresh Token은 HttpOnly·Secure·SameSite=Strict 쿠키에 보관한다. localStorage·URL·로그·서비스워커 캐시에 인증 토큰을 저장하지 않는다.
+- 기본 TTL은 Access 5분·Refresh 미사용 30분·절대 로그인 8시간이며 검증된 설정값으로 관리한다. Redis에는 Refresh 해시만 보관하고 Lua로 원자 회전·재사용 탐지·TTL·폐기를 처리한다. 로그아웃/재사용 탐지 후 기존 JWT도 즉시 거절한다.
+- RS256·kid allowlist·iss/aud/typ·필수 식별자/시각을 검증한다. 검증 키 교체·개인키 유출·Redis 소실 시 복구 절차를 문서화한다. 키를 앱 기동 시 자동 생성하지 않는다.
+- 상태 변경 CSRF·명시적 CORS·쿠키 prefix 정책을 유지한다. Refresh 요청은 클라이언트 단일 실행으로 조정하며 응답 유실 후 같은 토큰을 자동 재전송하지 않는다.
+- JWT 서명·만료·재사용·동시 회전·다른 사용자 폐기·로그아웃·키 교체·TTL·인증 저장소 장애를 실제 경계에서 검사한다. 계정 정지·비밀번호 복구 기능을 추가할 때에는 해당 회원의 모든 토큰 연결도 폐기한다.
+- 이메일 인증/복구 토큰과 WebAuthn challenge는 용도·사용자/발급 브라우저·만료에 묶어 일회 처리한다.
   재발급·재사용·경쟁 요청·계정 존재 여부 노출을 확인한다.
 - 패스키는 검증된 WebAuthn 구현으로 origin·RP ID·challenge·서명·UV·credential 소유권을 검증한다.
   개인키·생체정보·기기 PIN은 서버가 수집하지 않는다. 패스키 추가/삭제·복구에는 최근 재인증과 알림 정책을 적용한다.

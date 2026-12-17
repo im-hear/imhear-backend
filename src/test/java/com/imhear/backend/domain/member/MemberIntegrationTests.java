@@ -354,6 +354,14 @@ class MemberIntegrationTests {
         var schema = json(get("/v3/api-docs"));
         assertThat(schema.path("paths").has("/api/v1/auth/register")).isTrue();
         assertThat(schema.path("paths").has("/api/v1/members/me")).isTrue();
+        var security = schema.path("paths")
+                .path("/api/v1/auth/logout-all")
+                .path("post")
+                .path("security");
+        assertThat(security.size()).isEqualTo(1);
+        assertThat(security.path(0).has("accessToken")).isTrue();
+        assertThat(security.path(0).has("csrf")).isTrue();
+
         assertThat(schema.path("components")
                         .path("securitySchemes")
                         .path("csrf")

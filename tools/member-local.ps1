@@ -13,9 +13,28 @@ try {
         )
         Set-Content -LiteralPath '.env.auth.local' -Value $settings -Encoding utf8
     }
+    $memberRootPassword = $null
     Get-Content -LiteralPath '.env.auth.local' | ForEach-Object {
         if ($_ -match '^([^#=]+)=(.*)$') {
-            [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+            if ($Matches[1] -eq 'MEMBER_MYSQL_ROOT_PASSWORD') { $memberRootPassword = $Matches[2] }
+            else { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
+        }
+    }
+    if ($Action -eq 'Start' -or $Action -eq 'Run') {
+        $privateKeyPath = Join-Path $repoPath 'var/auth-keys/private.pem'
+        $publicKeyPath = Join-Path $repoPath 'var/auth-keys/public.json'
+        if (-not $env:MEMBER_JWT_PRIVATE_KEY_FILE -and -not $env:MEMBER_JWT_PUBLIC_JWKS_FILE) {
+            if (-not (Test-Path -LiteralPath $privateKeyPath) -and -not (Test-Path -LiteralPath $publicKeyPath)) {
+                $javaCommand = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin/java' } else { 'java' }
+                & $javaCommand tools/GenerateMemberJwtKeys.java var/auth-keys local-active
+                if ($LASTEXITCODE -ne 0) { throw 'JWT 로컬 키 생성 실패' }
+            }
+            if (-not (Test-Path -LiteralPath $privateKeyPath) -or -not (Test-Path -LiteralPath $publicKeyPath)) {
+                throw 'JWT 키 파일 일부가 없습니다. 기존 키는 덮어쓰지 않습니다.'
+            }
+            $env:MEMBER_JWT_PRIVATE_KEY_FILE = $privateKeyPath
+            $env:MEMBER_JWT_PUBLIC_JWKS_FILE = $publicKeyPath
+            $env:MEMBER_JWT_KEY_ID = 'local-active'
         }
     }
     if ($Action -eq 'Start') {
@@ -23,17 +42,19 @@ try {
         if ($LASTEXITCODE -ne 0) { throw '회원 로컬 인프라 시작 실패' }
         Write-Host '회원 MySQL 13316, Redis 16389, Mailpit http://127.0.0.1:18035'
     } elseif ($Action -eq 'Test') {
-        $env:MYSQL_PWD = $env:MEMBER_MYSQL_ROOT_PASSWORD
+        $env:MYSQL_PWD = $memberRootPassword
         try {
             "CREATE DATABASE IF NOT EXISTS imhear_member_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL ON imhear_member_test.* TO 'imhear_member'@'%';" |
                 docker exec -i -e MYSQL_PWD imhear-auth-mysql-1 mysql -uroot
             if ($LASTEXITCODE -ne 0) { throw '회원 테스트 DB 준비 실패. Start 후 다시 실행하세요.' }
         } finally { Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue }
         $env:MEMBER_INTEGRATION = 'true'
+        Remove-Item Env:MEMBER_MYSQL_ROOT_PASSWORD -ErrorAction SilentlyContinue
         $env:MEMBER_ENABLED = 'false'
         & .\mvnw.cmd -B -ntp verify
         if ($LASTEXITCODE -ne 0) { throw '회원 테스트 실패' }
     } else {
+        Remove-Item Env:MEMBER_MYSQL_ROOT_PASSWORD -ErrorAction SilentlyContinue
         $env:MEMBER_ENABLED = 'true'
         & .\mvnw.cmd spring-boot:run
         if ($LASTEXITCODE -ne 0) { throw '회원 서버 실행 실패' }
