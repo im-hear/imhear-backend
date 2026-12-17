@@ -4,3 +4,5 @@ target
 .env.*
 var
 .superpowers
+.auth-peer/
+__pycache__

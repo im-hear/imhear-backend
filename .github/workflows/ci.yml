@@ -7,10 +7,10 @@ on:
 permissions:
   contents: read
 jobs:
-  check:
+  quality:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -86,7 +86,61 @@ jobs:
             echo "MEMBER_MAIL_PORT=11035"
           } >> "$GITHUB_ENV"
       - run: ./mvnw -B -ntp verify
+      - run: python3 -m unittest discover -s tools -p test_check_auth_results.py -v
+      - run: python3 tools/check_auth_results.py
       - run: docker build -t imhear-backend:ci .
       - name: Remove isolated test database
         if: always()
         run: docker rm -f imhear-documents-ci imhear-member-ci imhear-member-redis-ci imhear-member-mail-ci || true
+  auth-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read reviewed peer revision
+        id: peer
+        shell: bash
+        run: |
+          revision=$(cat .github/auth-peer-revision)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: im-hear/imhear-frontend
+          ref: ${{ steps.peer.outputs.revision }}
+          path: .auth-peer
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .auth-peer/.node-version
+          cache: npm
+          cache-dependency-path: .auth-peer/package-lock.json
+      - run: npm ci
+        working-directory: .auth-peer
+      - run: npm run test:ci-tools
+        working-directory: .auth-peer
+      - run: npx playwright install --with-deps chromium
+        working-directory: .auth-peer
+      - name: Test built Nginx Spring authentication and shared-cookie tabs
+        run: node .auth-peer/tools/run-auth-ci.mjs .auth-peer .
+      # Export no mail, keys, raw network trace or DOM snapshots.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: authentication-gate-summary
+          path: .auth-peer/var/auth-ci/summary.json
+          if-no-files-found: error
+          retention-days: 7
+  check:
+    if: always()
+    needs: [quality, auth-regression]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every quality gate
+        env:
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          AUTH_RESULT: ${{ needs.auth-regression.result }}
+        run: test "$QUALITY_RESULT" = success && test "$AUTH_RESULT" = success

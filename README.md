@@ -125,3 +125,7 @@ CI와 Docker는 설치 단계만 최대3회 확인하고, 실제 verify는 한 �
 ## 이메일 회원 인증
 
 이메일 가입·인증·로그인·Access JWT/Refresh 쿠키 기반 회원 API는 [회원 인증 계약](docs/member-auth.md)을 확인하세요. 전용 로컬 인프라는 tools/member-local.ps1 Start, 실제 인프라 테스트는 Test, 서버는 Run으로 실행합니다. JDK 21이 필요합니다.
+
+## 결함 재발 방지 CI
+
+[검증 기준과 실행 표](docs/engineering/quality-gates.md)를 따른다. 최종 `check`는 기본 quality와 실제 Docker 인증·다중 탭 auth-regression 검사가 모두 성공해야 한다. 상대 저장소 버전은 `.github/auth-peer-revision`으로 고정한다. 자동 검사의 범위와 실제 기기/브랜치 보호 설정은 구분한다.
