@@ -30,6 +30,14 @@ public class PasswordAccountService {
         this.clock = clock;
     }
 
+    @Transactional(value = "memberTransactionManager", readOnly = true)
+    public void validateSignup(PasskeyState proof) {
+        members.findByEmail(proof.email()).ifPresent(member -> {
+            if (member.status() != Member.Status.PENDING || !member.id().equals(proof.memberId()))
+                throw new BusinessException(MemberError.ACCOUNT_ALREADY_REGISTERED);
+        });
+    }
+
     public IssuedTokens signup(PasskeyState proof, String name, boolean consent, String hash, String previousRefresh) {
         var id = members.findIdByEmail(proof.email());
         var member = id.isPresent()

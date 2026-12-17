@@ -95,12 +95,16 @@ public class PasskeyService {
         return flowResponse(state);
     }
 
-    private static PasskeyResponses.Flow flowResponse(PasskeyState state) {
+    private PasskeyResponses.Flow flowResponse(PasskeyState state) {
         return new PasskeyResponses.Flow(
                 state.kind() == FLOW_PASSWORD_RESET
                         ? "PASSWORD_RESET"
                         : state.kind() == FLOW_RECOVER ? "RECOVER" : "SIGNUP",
-                state.email());
+                state.email(),
+                state.kind() == FLOW_SIGNUP
+                        && accounts.byEmail(state.email())
+                                .filter(member -> member.status() == Member.Status.ACTIVE)
+                                .isPresent());
     }
 
     public PasskeyResponses.Options signup(String secret, String name, boolean consent, String address) {

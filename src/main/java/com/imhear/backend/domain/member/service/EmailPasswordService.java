@@ -33,6 +33,8 @@ public class EmailPasswordService {
         limits.check("verify", address, null);
         var state = states.read("flow", secret);
         if (state.kind() != PasskeyState.Kind.FLOW_SIGNUP) throw expired();
+        // 중복 가입 거절은 확인 권한을 소모하지 않는다. 최종 중복 검사는 잠금·고유 제약으로 유지한다.
+        accounts.validateSignup(state);
         String hash = passwords.encode(input.password());
         states.consume("flow", secret, "");
         String name = input.displayName() == null || input.displayName().isBlank()

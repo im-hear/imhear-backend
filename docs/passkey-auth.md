@@ -115,3 +115,10 @@ MEMBER_PASSWORD_ENABLED=false는 **예전 등록 API**의 비활성 값이다. �
 [검증 기록](evidence/passkey-auth-validation.md)에 실패·취소·재사용·동시성·성능과 한계를 남긴다.
 실제 VoiceOver/TalkBack/NVDA·OS PIN/패턴·동기화 기기, 운영 HTTPS/SMTP, 수동 본인확인 복구·보안 변경 알림·소셜 OAuth·주문 결합 재인증은 별도 후속이다.
 참고: [FIDO 패스키](https://fidoalliance.org/passkeys/), [접근 가능한 인증](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html).
+
+
+### 중복 이메일 가입
+
+이메일 소유를 확인한 뒤에만 SIGNUP flow 응답의 `alreadyRegistered`로 기존 가입 여부를 알린다. 확인 전 메일 요청 응답은 가입 여부와 무관하게 202를 유지한다. 기존 회원이면 비밀번호 입력 대신 로그인·비밀번호 찾기를 제공한다. 가입 제출 시 뒤늦게 409 `ACCOUNT_ALREADY_REGISTERED`가 발생해도 동일한 안내로 전환하고 가입 버튼을 제거한다.
+
+서버는 확인 권한을 소모하기 전에 중복을 검사한다. 최종 저장 시 잠금·이메일 고유 제약의 재검사는 유지하며 기존 비밀번호·패스키를 변경하지 않는다. 중복 거절로 확인 권한의 TTL을 연장하거나 소모한 권한을 복원하지 않으며 가입 권한을 비밀번호 재설정 권한으로 전용하지 않는다.

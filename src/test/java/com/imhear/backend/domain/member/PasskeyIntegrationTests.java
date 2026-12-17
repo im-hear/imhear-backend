@@ -356,6 +356,35 @@ class PasskeyIntegrationTests {
     }
 
     @Test
+    void duplicateSignupKeepsVerifiedFlowAndNeverReplacesExistingCredentials() throws Exception {
+        String email = email();
+        createPasswordMember(email);
+        String memberId = members.findByEmail(email).orElseThrow().id();
+        assertThat(post("/api/v1/auth/logout", Map.of()).statusCode()).isEqualTo(204);
+        access = null;
+        // 이메일 소유 확인 전에는 기존 회원 여부를 공개하지 않는다.
+        mail(email, "SIGNUP");
+        assertThat(get("/api/v1/auth/passkeys/flow", null).statusCode()).isEqualTo(400);
+        confirm(email);
+        var flow = body(get("/api/v1/auth/passkeys/flow", null));
+        assertThat(flow.path("alreadyRegistered").asBoolean()).isTrue();
+        assertThat(flow.path("purpose").asText()).isEqualTo("SIGNUP");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var duplicate = post("/api/v1/auth/password/signup", passwordSignup("different-password"));
+            assertThat(duplicate.statusCode()).isEqualTo(409);
+            assertThat(body(duplicate).path("code").asText()).isEqualTo("ACCOUNT_ALREADY_REGISTERED");
+            assertThat(get("/api/v1/auth/passkeys/flow", null).statusCode()).isEqualTo(200);
+        }
+        assertThat(members.findByEmail(email).orElseThrow().id()).isEqualTo(memberId);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "different-password"))
+                        .statusCode())
+                .isEqualTo(401);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "12345678"))
+                        .statusCode())
+                .isEqualTo(200);
+    }
+
+    @Test
     void firstPasskeyIsOptionalRequiresPasswordAndCannotBeAddedWithOnlyStolenBearer() throws Exception {
         String email = email();
         createPasswordMember(email);
