@@ -60,7 +60,11 @@ public class EmailPasswordController {
             @Valid @RequestBody PasswordRequests.Password input,
             HttpServletRequest request,
             HttpServletResponse response) {
-        service.reset(MemberFlowCookies.read(request, secure), input.password(), request.getRemoteAddr());
+        service.reset(
+                MemberFlowCookies.read(request, secure),
+                input.verificationId(),
+                input.password(),
+                request.getRemoteAddr());
         MemberFlowCookies.write(response, secure, "", Duration.ZERO);
         tokens.clear(response);
         tokens.clearCsrf(request, response);

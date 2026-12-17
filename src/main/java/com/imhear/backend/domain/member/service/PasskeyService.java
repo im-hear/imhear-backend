@@ -80,7 +80,7 @@ public class PasskeyService {
                         : email.kind() == MAIL_RECOVER ? FLOW_RECOVER : FLOW_SIGNUP,
                 email.email(),
                 memberId,
-                "",
+                VerificationTokens.create(),
                 "",
                 "",
                 false,
@@ -95,6 +95,10 @@ public class PasskeyService {
     }
 
     private PasskeyResponses.Flow flowResponse(PasskeyState state) {
+        // Previously issued flows have no target identifier and must be verified again.
+        if (state.binding() == null || !state.binding().matches("[A-Za-z0-9_-]{43}")) {
+            throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
+        }
         return new PasskeyResponses.Flow(
                 state.kind() == FLOW_PASSWORD_RESET
                         ? "PASSWORD_RESET"
@@ -103,7 +107,8 @@ public class PasskeyService {
                 state.kind() == FLOW_SIGNUP
                         && accounts.byEmail(state.email())
                                 .filter(member -> member.status() == Member.Status.ACTIVE)
-                                .isPresent());
+                                .isPresent(),
+                state.binding());
     }
 
     public PasskeyResponses.Options signup(String secret, String name, boolean consent, String address) {

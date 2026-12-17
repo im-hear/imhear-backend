@@ -15,6 +15,7 @@ public enum MemberApiError implements ApiProblemType {
     ACCESS_DENIED(HttpStatus.FORBIDDEN, "이 작업을 수행할 권한이 없어요."),
     CSRF_REJECTED(HttpStatus.FORBIDDEN, "보안 정보를 새로 확인한 후 다시 시도해 주세요."),
     EMAIL_VERIFICATION_INVALID(HttpStatus.BAD_REQUEST, "인증 정보가 만료되었거나 사용할 수 없어요. 인증 메일을 다시 요청해 주세요."),
+    EMAIL_VERIFICATION_CONTEXT_MISMATCH(HttpStatus.CONFLICT, "이메일 확인 대상이 바뀌었어요. 사용할 이메일을 다시 확인해 주세요."),
     MEMBER_NOT_ACTIVE(HttpStatus.UNAUTHORIZED, "로그인 후 이용해 주세요."),
     AUTH_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "요청이 많아요. 잠시 후 다시 시도해 주세요."),
     AUTH_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "인증 서비스에 연결할 수 없어요. 잠시 후 다시 확인해 주세요."),

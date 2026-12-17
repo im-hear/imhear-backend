@@ -48,6 +48,7 @@ class PasskeyIntegrationTests {
 
     private HttpClient client;
     private String access;
+    private String verificationId;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
@@ -74,6 +75,7 @@ class PasskeyIntegrationTests {
                 .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
                 .build();
         access = null;
+        verificationId = "A".repeat(43);
         var redis = new StringRedisTemplate(redisFactory);
         try (var scan = redis.scan(org.springframework.data.redis.core.ScanOptions.scanOptions()
                 .match(RUN + ":limits:*")
@@ -498,14 +500,13 @@ class PasskeyIntegrationTests {
         assertThat(post("/api/v1/auth/passkeys/recover/options", Map.of("recoveryCode", "0".repeat(32)))
                         .statusCode())
                 .isEqualTo(400);
-        assertThat(post("/api/v1/auth/password/reset", Map.of("password", "1234567"))
-                        .statusCode())
+        assertThat(post("/api/v1/auth/password/reset", passwordReset("1234567")).statusCode())
                 .isEqualTo(400);
-        assertThat(post("/api/v1/auth/password/reset", Map.of("password", "new-password-123"))
+        assertThat(post("/api/v1/auth/password/reset", passwordReset("new-password-123"))
                         .statusCode())
                 .isEqualTo(204);
         assertThat(get("/api/v1/members/me", previousAccess).statusCode()).isEqualTo(401);
-        assertThat(post("/api/v1/auth/password/reset", Map.of("password", "new-password-123"))
+        assertThat(post("/api/v1/auth/password/reset", passwordReset("new-password-123"))
                         .statusCode())
                 .isEqualTo(400);
         assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "12345678"))
@@ -526,17 +527,92 @@ class PasskeyIntegrationTests {
     @Test
     void missingResetAccountIsDisclosedOnlyAfterEmailProofAndDoesNotConsumeFlow() throws Exception {
         String email = email();
-        var unverified = post("/api/v1/auth/password/reset", Map.of("password", "new-password-123"));
+        var unverified = post("/api/v1/auth/password/reset", passwordReset("new-password-123"));
         assertThat(unverified.statusCode()).isEqualTo(400);
         assertThat(body(unverified).path("code").asText()).isEqualTo("PASSKEY_FLOW_EXPIRED");
         mail(email, "PASSWORD_RESET");
         confirm(email);
         for (int attempt = 0; attempt < 2; attempt++) {
-            var missing = post("/api/v1/auth/password/reset", Map.of("password", "new-password-123"));
+            var missing = post("/api/v1/auth/password/reset", passwordReset("new-password-123"));
             assertThat(missing.statusCode()).isEqualTo(404);
             assertThat(body(missing).path("code").asText()).isEqualTo("ACCOUNT_NOT_FOUND");
             assertThat(get("/api/v1/auth/passkeys/flow", null).statusCode()).isEqualTo(200);
         }
+        assertThat(members.findByEmail(email)).isEmpty();
+    }
+
+    @Test
+    void signupCannotApplyTheFirstTabsPasswordToAnotherTabsConfirmedEmail() throws Exception {
+        String first = email(), second = email();
+        mail(first, "SIGNUP");
+        confirm(first);
+        var firstInput = passwordSignup("first-password-123");
+        mail(second, "SIGNUP");
+        confirm(second);
+        var mismatch = post("/api/v1/auth/password/signup", firstInput);
+        assertThat(mismatch.statusCode()).isEqualTo(409);
+        assertThat(body(mismatch).path("code").asText()).isEqualTo("EMAIL_VERIFICATION_CONTEXT_MISMATCH");
+        assertThat(members.findByEmail(first)).isEmpty();
+        assertThat(members.findByEmail(second)).isEmpty();
+        assertThat(post("/api/v1/auth/password/signup", passwordSignup("second-password-123"))
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(members.findByEmail(first)).isEmpty();
+        assertThat(members.findByEmail(second)).isPresent();
+    }
+
+    @Test
+    void resetCannotChangeAnotherTabsAccountOrConsumeItsConfirmation() throws Exception {
+        String first = email(), second = email();
+        createPasswordMember(first);
+        createPasswordMember(second);
+        mail(first, "PASSWORD_RESET");
+        confirm(first);
+        var firstInput = passwordReset("replacement-password-123");
+        mail(second, "PASSWORD_RESET");
+        confirm(second);
+        var mismatch = post("/api/v1/auth/password/reset", firstInput);
+        assertThat(mismatch.statusCode()).isEqualTo(409);
+        assertThat(body(mismatch).path("code").asText()).isEqualTo("EMAIL_VERIFICATION_CONTEXT_MISMATCH");
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", first, "password", "12345678"))
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", second, "password", "12345678"))
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(post("/api/v1/auth/password/reset", passwordReset("second-new-password-123"))
+                        .statusCode())
+                .isEqualTo(204);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", first, "password", "12345678"))
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", second, "password", "second-new-password-123"))
+                        .statusCode())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void legacyFlowsWithoutTargetBindingRequireNewEmailVerification() throws Exception {
+        String email = email();
+        mail(email, "SIGNUP");
+        confirm(email);
+        var redis = new StringRedisTemplate(redisFactory);
+        String secret = ((CookieManager) client.cookieHandler().orElseThrow())
+                .getCookieStore().getCookies().stream()
+                        .filter(cookie -> cookie.getName().equals("IMHEAR_FLOW"))
+                        .findFirst()
+                        .orElseThrow()
+                        .getValue();
+        String key =
+                RUN + ":{journeys}:flow:" + com.imhear.backend.domain.member.domain.VerificationTokens.hash(secret);
+        var existing = json.readValue(
+                redis.opsForValue().get(key), com.imhear.backend.domain.member.domain.PasskeyState.class);
+        var legacy = new com.imhear.backend.domain.member.domain.PasskeyState(
+                existing.kind(), existing.email(), existing.memberId(), "", "", "", false, "");
+        redis.opsForValue().set(key, json.writeValueAsString(legacy), Duration.ofMinutes(10));
+        var response = get("/api/v1/auth/passkeys/flow", null);
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(body(response).path("code").asText()).isEqualTo("PASSKEY_FLOW_EXPIRED");
         assertThat(members.findByEmail(email)).isEmpty();
     }
 
@@ -561,6 +637,8 @@ class PasskeyIntegrationTests {
 
     private Map<String, Object> passwordSignup(String password) {
         return Map.of(
+                "verificationId",
+                verificationId,
                 "password",
                 password,
                 "termsAccepted",
@@ -569,6 +647,10 @@ class PasskeyIntegrationTests {
                 true,
                 "investmentProfileConsent",
                 false);
+    }
+
+    private Map<String, Object> passwordReset(String password) {
+        return Map.of("verificationId", verificationId, "password", password);
     }
 
     private void createPasswordMember(String email) throws Exception {
@@ -614,9 +696,10 @@ class PasskeyIntegrationTests {
     }
 
     private void confirm(String email) throws Exception {
-        assertThat(post("/api/v1/auth/passkeys/email/confirm", Map.of("token", mailToken(email)))
-                        .statusCode())
-                .isEqualTo(200);
+        var response = post("/api/v1/auth/passkeys/email/confirm", Map.of("token", mailToken(email)));
+        assertThat(response.statusCode()).isEqualTo(200);
+        verificationId = body(response).path("verificationId").asText();
+        assertThat(verificationId).matches("[A-Za-z0-9_-]{43}");
     }
 
     private static String email() {

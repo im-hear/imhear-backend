@@ -5,10 +5,7 @@ import java.util.*;
 public final class PasskeyResponses {
     private PasskeyResponses() {}
 
-    public record Flow(String purpose, String email, boolean alreadyRegistered) {
-        public Flow(String purpose, String email) {
-            this(purpose, email, false);
-        }
+    public record Flow(String purpose, String email, boolean alreadyRegistered, String verificationId) {
 
         @Override
         public String toString() {

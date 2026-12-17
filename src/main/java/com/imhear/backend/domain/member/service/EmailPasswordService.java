@@ -32,11 +32,11 @@ public class EmailPasswordService {
     public IssuedTokens signup(String secret, PasswordRequests.Signup input, String previousRefresh, String address) {
         limits.check("verify", address, null);
         var state = states.read("flow", secret);
-        if (state.kind() != PasskeyState.Kind.FLOW_SIGNUP) throw expired();
+        confirmedTarget(state, PasskeyState.Kind.FLOW_SIGNUP, input.verificationId());
         // 중복 가입 거절은 확인 권한을 소모하지 않는다. 최종 중복 검사는 잠금·고유 제약으로 유지한다.
         accounts.validateSignup(state);
         String hash = passwords.encode(input.password());
-        states.consume("flow", secret, "");
+        states.consume("flow", secret, input.verificationId());
         String name = input.displayName() == null || input.displayName().isBlank()
                 ? "아임히어 회원"
                 : input.displayName().strip();
@@ -70,13 +70,13 @@ public class EmailPasswordService {
         return accounts.login(credential.get(), previousRefresh);
     }
 
-    public void reset(String secret, String password, String address) {
+    public void reset(String secret, String verificationId, String password, String address) {
         limits.check("verify", address, null);
         var state = states.read("flow", secret);
-        if (state.kind() != PasskeyState.Kind.FLOW_PASSWORD_RESET) throw expired();
+        confirmedTarget(state, PasskeyState.Kind.FLOW_PASSWORD_RESET, verificationId);
         accounts.validateReset(state);
         String hash = passwords.encode(password);
-        states.consume("flow", secret, "");
+        states.consume("flow", secret, verificationId);
         accounts.reset(state, hash);
     }
 
@@ -92,7 +92,10 @@ public class EmailPasswordService {
         return accounts.security(memberId);
     }
 
-    private static BusinessException expired() {
-        return new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
+    private static void confirmedTarget(PasskeyState state, PasskeyState.Kind purpose, String verificationId) {
+        // The public identifier binds the submitted screen to the HttpOnly proof's immutable target.
+        if (state.kind() != purpose || !state.binding().equals(verificationId)) {
+            throw new BusinessException(MemberError.EMAIL_VERIFICATION_CONTEXT_MISMATCH);
+        }
     }
 }

@@ -130,3 +130,20 @@ MEMBER_PASSWORD_ENABLED=false는 **예전 등록 API**의 비활성 값이다. �
 - `POST /api/v1/auth/password/reset`: 유효한 PASSWORD_RESET 이메일 확인 권한 이후에만 계정 미가입을 404 `ACCOUNT_NOT_FOUND`로 안내한다. 확인 전에는 가입 여부와 관계없이 기존 400/202 계약을 유지한다.
 - 미가입 거절은 확인 권한을 소비/연장하거나 계정·비밀번호를 만들지 않는다. 화면은 비밀번호 입력을 지우고 회원가입·다른 이메일로 찾기를 제공한다. 신규 가입에는 SIGNUP 이메일 확인을 별도로 요구한다.
 - 소모·만료된 인증 링크의 확정 오류에서는 실패할 확인 버튼을 제거하고 새 메일 요청 링크에 포커스를 옮긴다. 네트워크·일시 장애는 확정 무효와 구분하며 자동 재전송하지 않는다.
+
+
+## 최종 제출 대상 바인딩 (2026-12-18 리뷰 반영)
+
+이메일 확인/flow 응답의 `verificationId`는 화면에서 확인한 이메일·용도를 식별하는 무작위 43자 값이다. 인증을 대신하는 bearer token이 아니며, 서버의 HttpOnly 확인 쿠키도 반드시 필요하다. 프런트는 화면을 구성한 응답의 값을 메모리에 보관하고 **가입·비밀번호 재설정 요청에 필수로 제출**한다. URL·영구 저장소에 넣지 않는다.
+
+서버는 쿠키로 읽은 상태의 verificationId·용도를 제출 값과 비교한 다음 비밀번호 해시 계산/변경과 확인 권한 소비를 진행한다. 이메일·회원 ID는 해당 불변 상태에서만 결정한다. Redis consume도 같은 식별자를 비교해 다른 확인 권한을 소모하지 않는다. 다른 탭에서 쿠키가 바뀌면 409 `EMAIL_VERIFICATION_CONTEXT_MISMATCH`로 거절하며 현재 다른 탭의 권한이나 두 계정의 비밀번호를 바꾸지 않는다.
+
+프런트는 불일치 시 비밀번호·이전 입력/선택 동의를 초기화하고, 원래 이메일이 남아 있는 이메일 확인 화면으로 돌아간다. 현재 쿠키의 다른 이메일로 자동 재제출하지 않는다. 새 메일 확인은 사용자의 명시적 행동이다.
+
+식별자가 없는 기존 확인 권한은 400 PASSKEY_FLOW_EXPIRED로 새 확인을 요구한다. 식별자가 빠진 최종 요청은 입력 검증에서 거절한다. 기존 클라이언트를 허용하는 약한 폴백을 두지 않았으므로 backend #35와 frontend #43을 함께 배포하고 기존 열린 가입/복구 화면은 새로 시작해야 한다. MySQL 마이그레이션 추가는 없고 Redis 확인 상태의 기존 binding 필드를 사용한다.
+
+API 변경:
+- `POST /api/v1/auth/passkeys/email/confirm`, `GET /api/v1/auth/passkeys/flow`: 응답에 verificationId 추가.
+- `POST /api/v1/auth/password/signup`: 기존 password/동의와 함께 verificationId 필수.
+- `POST /api/v1/auth/password/reset`: password와 verificationId 필수.
+- Swagger에서도 확인 응답의 verificationId를 최종 요청에 입력한다.

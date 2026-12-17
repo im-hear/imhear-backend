@@ -6,6 +6,7 @@ public final class PasswordRequests {
     private PasswordRequests() {}
 
     public record Signup(
+            @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{43}") String verificationId,
             @NotBlank @Size(min = 8, max = 128) String password,
             @Size(max = 30) @Pattern(regexp = "[^\\p{Cntrl}]*") String displayName,
             @NotNull @AssertTrue Boolean termsAccepted,
@@ -17,7 +18,9 @@ public final class PasswordRequests {
         }
     }
 
-    public record Password(@NotBlank @Size(min = 8, max = 128) String password) {
+    public record Password(
+            @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{43}") String verificationId,
+            @NotBlank @Size(min = 8, max = 128) String password) {
         @Override
         public String toString() {
             return "Password[redacted]";
