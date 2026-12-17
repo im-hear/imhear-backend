@@ -46,20 +46,19 @@ public class PasskeyService {
         limits.check(recovery ? "recovery-mail" : "signup-mail", address, email);
         // 가입 여부에 따른 응답·메일 전송 시간 차이를 만들지 않는다. 복구 권한은 두 증거로 별도 확인한다.
         String secret = VerificationTokens.create();
-        states.mail(
-                secret,
-                new PasskeyState(
-                        purpose == PasskeyRequests.Purpose.PASSWORD_RESET
-                                ? MAIL_PASSWORD_RESET
-                                : recovery ? MAIL_RECOVER : MAIL_SIGNUP,
-                        email,
-                        "",
-                        "",
-                        "",
-                        "",
-                        false,
-                        ""));
-        mail.confirmation(email, secret, recovery);
+        var message = new PasskeyState(
+                purpose == PasskeyRequests.Purpose.PASSWORD_RESET
+                        ? MAIL_PASSWORD_RESET
+                        : recovery ? MAIL_RECOVER : MAIL_SIGNUP,
+                email,
+                "",
+                "",
+                "",
+                "",
+                false,
+                "");
+        states.mail(secret, message);
+        mail.confirmation(email, secret, message.kind());
     }
 
     public record Confirmation(String cookie, PasskeyResponses.Flow flow) {

@@ -74,6 +74,7 @@ public class EmailPasswordService {
         limits.check("verify", address, null);
         var state = states.read("flow", secret);
         if (state.kind() != PasskeyState.Kind.FLOW_PASSWORD_RESET) throw expired();
+        accounts.validateReset(state);
         String hash = passwords.encode(password);
         states.consume("flow", secret, "");
         accounts.reset(state, hash);

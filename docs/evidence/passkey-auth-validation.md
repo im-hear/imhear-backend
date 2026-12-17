@@ -57,3 +57,8 @@ Windows 11, JDK 21.0.13.1, MySQL 8.4, Redis, Mailpit. 테스트 DB와 Redis 이�
 - `tools/member-local.ps1 -Action Test`: 최종 Maven verify 성공, 총 320개 중 291개 통과·환경 조건 제외 29개, 실패/오류 0. PasskeyIntegrationTests 12개 모두 통과. 원본 `var/duplicate-final-verify.log`.
 - 최초 실행은 전체 테스트 통과 뒤 Windows의 실행 중 JAR 잠금으로 repackage가 실패했다. 해당 로컬 서버만 중지하고 verify를 다시 통과시켰다. 실행용 JAR는 ignored var/local-runtime으로 복사하여 이후 빌드 파일을 잠그지 않게 했다.
 - 추가 비용은 이메일 인덱스를 이용한 소유 확인 뒤 회원 조회다. 미확인 이메일 존재 여부 조회는 추가하지 않았다. 기존 로그인 측정(동시성 1, 준비 2회·측정 6회, CSRF GET+로그인 POST)은 이전 p50/p95 77/114ms → 이번 73/80ms, 오류 0·p95 예산 1,500ms 이내다. 로컬 편차이며 개선 효과로 해석하지 않는다. 중복 가입 경로의 운영 부하·분산 경합은 별도 미측정이다.
+
+
+## 전체 이메일 인증 흐름 후속 점검
+
+[2026-12-17 실제 사용자 흐름 검증](email-password-journey.md)에 미가입 비밀번호 찾기·소모 링크·메일 목적 수정과 최종 결과를 기록했다.

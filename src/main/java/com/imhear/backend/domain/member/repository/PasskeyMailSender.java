@@ -1,6 +1,7 @@
 package com.imhear.backend.domain.member.repository;
 
 import com.imhear.backend.domain.member.config.*;
+import com.imhear.backend.domain.member.domain.PasskeyState;
 import com.imhear.backend.domain.member.exception.MemberError;
 import com.imhear.backend.global.error.BusinessException;
 import jakarta.mail.MessagingException;
@@ -31,9 +32,15 @@ public class PasskeyMailSender {
         }
     }
 
-    public void confirmation(String email, String token, boolean recovery) {
+    public void confirmation(String email, String token, PasskeyState.Kind purpose) {
         String url = settings.frontendUrl() + "/auth/confirm#token=" + token;
-        String action = recovery ? "계정 복구를 위한 이메일 확인" : "가입을 위한 이메일 확인";
+        String action =
+                switch (purpose) {
+                    case MAIL_SIGNUP -> "가입을 위한 이메일 확인";
+                    case MAIL_PASSWORD_RESET -> "비밀번호 재설정을 위한 이메일 확인";
+                    case MAIL_RECOVER -> "간편인증 복구를 위한 이메일 확인";
+                    default -> throw new IllegalArgumentException("Unsupported email purpose");
+                };
         try {
             var message = sender.createMimeMessage();
             var helper = new MimeMessageHelper(message, MimeMessageHelper.MULTIPART_MODE_RELATED, "UTF-8");

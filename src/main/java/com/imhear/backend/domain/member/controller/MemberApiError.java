@@ -25,6 +25,7 @@ public enum MemberApiError implements ApiProblemType {
     PASSKEY_VERIFICATION_FAILED(HttpStatus.UNAUTHORIZED, "패스키를 확인하지 못했어요. 다시 시도하거나 계정을 복구해 주세요."),
     PASSKEY_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이미 등록된 패스키예요. 다른 패스키를 사용해 주세요."),
     ACCOUNT_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이미 가입한 이메일이에요. 로그인하거나 비밀번호 찾기를 이용해 주세요."),
+    ACCOUNT_NOT_FOUND(HttpStatus.NOT_FOUND, "가입한 계정이 없어요. 이메일 주소를 확인하거나 회원가입해 주세요."),
     RECOVERY_PROOF_INVALID(HttpStatus.BAD_REQUEST, "복구 정보를 확인해 주세요. 저장한 복구 코드를 붙여넣을 수 있어요."),
     AUTH_NOT_ENABLED(HttpStatus.SERVICE_UNAVAILABLE, "인증 서비스를 준비 중이에요.");
     private final HttpStatus status;

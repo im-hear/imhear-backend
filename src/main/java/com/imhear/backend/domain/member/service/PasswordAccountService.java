@@ -62,6 +62,17 @@ public class PasswordAccountService {
         return tokens.login(new MemberIdentity(member.id()), previousRefresh);
     }
 
+    @Transactional(value = "memberTransactionManager", readOnly = true)
+    public void validateReset(PasskeyState proof) {
+        // 계정 존재 안내는 PASSWORD_RESET 이메일 소유 확인 이후에만 허용한다.
+        if (members.findById(proof.memberId())
+                .filter(member -> member.status() == Member.Status.ACTIVE
+                        && member.email().equals(proof.email()))
+                .isEmpty()) {
+            throw new BusinessException(MemberError.ACCOUNT_NOT_FOUND);
+        }
+    }
+
     public void reset(PasskeyState proof, String hash) {
         var member = activeLocked(proof.memberId());
         if (!member.email().equals(proof.email())) throw new BusinessException(MemberError.EMAIL_VERIFICATION_INVALID);

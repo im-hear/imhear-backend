@@ -305,6 +305,42 @@ class PasskeyIntegrationTests {
     }
 
     @Test
+    void emailAndConfirmedSignupFlowHonorRealRedisExpiration() throws Exception {
+        var redis = new StringRedisTemplate(redisFactory);
+        String mailEmail = email();
+        mail(mailEmail, "SIGNUP");
+        String token = mailToken(mailEmail);
+        String mailKey =
+                RUN + ":{journeys}:mail:" + com.imhear.backend.domain.member.domain.VerificationTokens.hash(token);
+        assertThat(redis.getExpire(mailKey)).isBetween(1L, 900L);
+        redis.expire(mailKey, Duration.ZERO);
+        var expiredMail = post("/api/v1/auth/passkeys/email/confirm", Map.of("token", token));
+        assertThat(expiredMail.statusCode()).isEqualTo(400);
+        assertThat(body(expiredMail).path("code").asText()).isEqualTo("PASSKEY_FLOW_EXPIRED");
+        assertThat(members.findByEmail(mailEmail)).isEmpty();
+
+        String signupEmail = email();
+        mail(signupEmail, "SIGNUP");
+        confirm(signupEmail);
+        var cookies = ((CookieManager) client.cookieHandler().orElseThrow())
+                .getCookieStore()
+                .getCookies();
+        String secret = cookies.stream()
+                .filter(cookie -> cookie.getName().equals("IMHEAR_FLOW"))
+                .findFirst()
+                .orElseThrow()
+                .getValue();
+        String flowKey =
+                RUN + ":{journeys}:flow:" + com.imhear.backend.domain.member.domain.VerificationTokens.hash(secret);
+        assertThat(redis.getExpire(flowKey)).isBetween(1L, 600L);
+        redis.expire(flowKey, Duration.ZERO);
+        var expiredSignup = post("/api/v1/auth/password/signup", passwordSignup("12345678"));
+        assertThat(expiredSignup.statusCode()).isEqualTo(400);
+        assertThat(body(expiredSignup).path("code").asText()).isEqualTo("PASSKEY_FLOW_EXPIRED");
+        assertThat(members.findByEmail(signupEmail)).isEmpty();
+    }
+
+    @Test
     void unknownRecoveryEmailHasTheSameConfirmationFlowWithoutCreatingAnAccount() throws Exception {
         String email = email();
         mail(email, "RECOVER");
@@ -485,6 +521,23 @@ class PasskeyIntegrationTests {
         assertThat(post("/api/v1/members/security/passkeys/options", Map.of("password", "new-password-123"))
                         .statusCode())
                 .isEqualTo(409);
+    }
+
+    @Test
+    void missingResetAccountIsDisclosedOnlyAfterEmailProofAndDoesNotConsumeFlow() throws Exception {
+        String email = email();
+        var unverified = post("/api/v1/auth/password/reset", Map.of("password", "new-password-123"));
+        assertThat(unverified.statusCode()).isEqualTo(400);
+        assertThat(body(unverified).path("code").asText()).isEqualTo("PASSKEY_FLOW_EXPIRED");
+        mail(email, "PASSWORD_RESET");
+        confirm(email);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var missing = post("/api/v1/auth/password/reset", Map.of("password", "new-password-123"));
+            assertThat(missing.statusCode()).isEqualTo(404);
+            assertThat(body(missing).path("code").asText()).isEqualTo("ACCOUNT_NOT_FOUND");
+            assertThat(get("/api/v1/auth/passkeys/flow", null).statusCode()).isEqualTo(200);
+        }
+        assertThat(members.findByEmail(email)).isEmpty();
     }
 
     @Test
