@@ -33,7 +33,7 @@
 
 ## 회원 인증 변경
 
-[패스키 가입·로그인·복구](docs/passkey-auth.md)와 [JWT·Refresh 관리](docs/member-auth.md)를 계약으로 따른다. 기본 인증에 비밀번호 입력을 다시 추가하지 않는다. Access JWT + 회전형 Refresh 쿠키와 Redis 폐기 상태를 사용하며 Servlet 세션 인증을 재도입하지 않는다. 서명 알고리즘·kid/issuer/audience/type·TTL·회전 재사용·로그아웃 즉시 폐기를 확인한다. 토큰/키를 로그·URL·클라이언트 영구 저장소·Git·Docker 컨텍스트에 넣지 않는다. 로컬 키는 명시적 도구에서만 생성하고 운영 키는 secret 파일로 주입한다. 계약 변경 시 OpenAPI·실제 HTTP/Redis 검사·기존 예외처리 회귀를 함께 갱신한다.
+[패스키 가입·로그인·복구](docs/passkey-auth.md)와 [JWT·Refresh 관리](docs/member-auth.md)를 계약으로 따른다. 이메일 확인 + 8~128자 비밀번호로 기본 가입을 완료하고 패스키는 선택 등록한다. 계좌·주문은 서버의 패스키 등록·행위 결합 재인증 경계를 유지한다. Access JWT + 회전형 Refresh 쿠키와 Redis 폐기 상태를 사용하며 Servlet 세션 인증을 재도입하지 않는다. 서명 알고리즘·kid/issuer/audience/type·TTL·회전 재사용·로그아웃 즉시 폐기를 확인한다. 토큰/키를 로그·URL·클라이언트 영구 저장소·Git·Docker 컨텍스트에 넣지 않는다. 로컬 키는 명시적 도구에서만 생성하고 운영 키는 secret 파일로 주입한다. 계약 변경 시 OpenAPI·실제 HTTP/Redis 검사·기존 예외처리 회귀를 함께 갱신한다.
 
 ## 반드시 지킬 경계
 

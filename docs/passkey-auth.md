@@ -1,114 +1,117 @@
-# 패스키 회원가입·로그인·복구 (#34)
+# 이메일·비밀번호 가입과 선택 간편인증 (#34)
 
-최신 develop d3407cb에서 별도 구현했다. 이전 이메일·비밀번호 작업 브랜치는 보존한다.
-패스키가 기본 인증이며, 로그인 후 API 인증은 기존 RSA JWT + 회전형 Refresh Token을 유지한다.
-토큰 저장·TTL·키 교체 계약은 [회원 토큰 관리](member-auth.md)를 따른다.
+기본 가입은 이메일 확인 + 비밀번호(8~128자)다. 패스키를 만들지 않아도 가입·일반 로그인을 완료한다.
+가입 뒤 로그인·보안 설정에서 패스키를 선택 등록한다. 기기 PIN·패턴은 OS가 지원하는 패스키 잠금 해제 수단이며 서비스용 짧은 PIN을 만들지 않는다.
+API 인증은 기존 RSA JWT + 회전형 Refresh 쿠키다. [JWT·TTL·키 교체 계약](member-auth.md)을 유지한다.
+이전 비밀번호 인증 브랜치는 보존하며, 이 문서가 현재 가입 흐름의 기준이다.
 
-## 사용자 흐름
+## 흐름
 
-- 가입: 이메일 입력 → 메일 링크 → 명시적 이메일 확인 → 필수 안내 동의 → 기기 패스키 등록 → 복구 코드 보관 → 홈.
-- 로그인: 패스키 버튼 → OS 기기 인증 → 홈. 이메일·비밀번호 입력은 없다.
-- 복구: 이메일 확인 + 보관한 복구 코드 → 새 패스키 등록 → 새 복구 코드 발급. 기존 패스키·코드·모든 로그인 연결을 폐기한다.
-- 복구 코드 재발급: 로그인·복구 관리 → 현재 패스키 재인증 → 새 코드. 기존 코드·로그인 연결을 폐기하고 현재 브라우저에 새 토큰을 발급한다.
-- 패스키·복구 코드를 모두 잃은 경우 이메일만으로 인증을 우회하지 않는다. 수동 본인확인 복구는 미구현이다.
-
-가입 전 MySQL 회원을 만들지 않는다. 닉네임은 선택이고, 투자성향 정보 제공은 기본 미동의다.
-미동의 사용자의 자산·설문 답변을 수집하지 않는다. 로그인으로 증권계좌·주문 권한을 부여하지 않는다.
-개발 화면의 서비스/개인정보 안내는 운영용 법률 문서를 대신하지 않는다.
-
-## 계층과 저장
-
-Controller → Service → Repository. 순수 이메일/토큰 값 객체는 domain에 두며 Repository가 Service를 참조하지 않는다.
-
-| 저장소 | 소유 데이터 |
+| 작업 | 절차 |
 | --- | --- |
-| 회원 전용 MySQL | 회원·동의 시각, Credential ID, 공개키·서명 카운터·UV/백업 메타데이터, 복구 코드 SHA-256 해시 |
-| 인증 전용 Redis | 이메일 확인·가입/복구 권한·WebAuthn 일회 challenge, 토큰 회전·폐기·시도 제한 |
-| 브라우저 | 메모리의 Access JWT, HttpOnly Refresh/가입 권한 쿠키, OS/패스키 제공자가 관리하는 개인키 |
+| 회원가입 | 이메일 → 메일 링크/명시적 확인 → 비밀번호·필수 안내 동의 → 가입 완료·로그인 |
+| 일반 로그인 | 이메일 + 비밀번호. 패스키 등록 여부와 무관 |
+| 선택 간편인증 | 로그인·보안 → 현재 비밀번호 재확인 → OS 인증 → 첫 패스키 등록 |
+| 기기 로그인 | 이미 등록한 패스키로 인증. 얼굴·지문·PIN·패턴 중 제공 방식은 OS/브라우저 결정 |
+| 비밀번호 재설정 | 목적이 PASSWORD_RESET인 메일 확인 → 새 비밀번호 → 기존 로그인 전체 폐기 → 다시 로그인 |
+| 기기 분실 복구 | 목적이 RECOVER인 메일 확인 + 보관한 복구 코드 → 대체 패스키 → 기존 패스키·코드·로그인 폐기 |
+| 복구 코드 | 패스키 등록 후 보안 설정에서 사용자가 선택 발급. 가입/첫 패스키 등록에는 발급·표시하지 않음 |
 
-V4 Flyway는 회원 전용 DB에 passkey_credentials/member_recovery_codes를 추가한다. DATA MySQL/PostgreSQL은 변경하지 않는다.
-복구/로그인 시 회원 → Credential 순서로 잠그고 서명 카운터 갱신과 토큰 발급을 짧은 회원 트랜잭션에서 직렬화한다.
-메일은 DB 트랜잭션 밖에서 발송한다. Redis·MySQL은 분산 트랜잭션이 아니므로 부분 실패 시 성공으로 폴백하지 않고 재인증한다.
-WebAuthn4J CredentialRecord 구현 객체를 직접 직렬화하지 않고 버전 있는 공개키·카운터 DTO로 보관한다.
+비밀번호 재설정은 기존 패스키를 삭제·대체하지 않는다. 패스키가 이미 있으면 비밀번호만으로 다른 키를 추가할 수 없다.
+기기 복구도 이메일 하나로 열지 않는다. 기존 동기화 기기·복구 코드가 모두 없으면 수동 본인확인 복구는 후속이다.
+닉네임과 투자성향 정보 제공은 선택이다. 미동의 시 자산·설문 답변을 수집하지 않고 로그인으로 공유 증권계좌 권한을 부여하지 않는다.
 
-## 보안 계약
+## 계좌·주문 경계
 
-- WebAuthn4J 0.31.8.RELEASE / ES256. attestation=none으로 제조사 신뢰 증명은 요구하지 않고, RP ID·정확한 Origin·challenge·UP·UV·서명·소유권·카운터/백업 상태를 서버에서 검증한다.
-- 사용자 검증은 required다. 지문 전용으로 강제하지 않으며 PIN·얼굴 등 OS가 제공하는 수단을 쓴다. 서버는 개인키·음성 생체정보·지문·PIN을 받지 않는다.
-- 발견형 로그인에는 userHandle 일치를 필수 검사한다. 현재 회원 allowCredentials를 사용하는 재인증은 누락을 허용하되 값이 있으면 반드시 회원과 비교한다.
-- 이메일 비밀값 256비트, 유효 15분. 재발송 시 이전 링크 무효. fragment로 전달하고 앱 시작 전에 URL에서 제거한다. GET이나 메일 미리보기는 링크를 소비하지 않는다.
-- 확인 후 HttpOnly·SameSite=Strict 가입/복구 쿠키 10분. 운영은 Secure·__Host prefix·Domain 없음. WebAuthn challenge 3분, 난수 ID·용도·발급 브라우저에 결합한다.
-- Redis Lua로 일회 소비한다. 잘못된 브라우저 요청은 정상 사용자의 challenge를 소진하지 않는다. 회원·복구 용도를 바꾸어 재사용할 수 없다.
-- 복구 코드는 128비트 8개를 한 번 표시하며 SHA-256만 영속화한다. 복구 성공/재발급은 나머지 코드를 모두 교체한다.
-- 복구 메일 요청은 가입 여부와 무관하게 동일 202 및 메일 흐름을 제공한다. 이메일을 확인해도 복구 코드 없이는 새 기기를 등록할 수 없다.
-- 로그인 options/완료 각각 IP 15분 50회, verify IP 15분 20회, signup-mail/recovery-mail IP 1시간 20회·이메일 3회. 해시 키를 쓰며 요청 본문은 16KiB 상한이다.
-- Access 5분, Refresh 미사용 30분, 절대 8시간. Refresh 재사용·로그아웃·복구 후 기존 JWT도 Redis에서 거절한다. 상세는 회원 토큰 계약 참조.
-- 인증 쓰기는 CSRF 필수다. 비공개 재발급 options/confirm은 Bearer AND CSRF를 모두 요구하며 OpenAPI도 AND로 표시한다.
-- 성공/실패 응답은 no-store. 인증 토큰·복구 코드·메일 원문을 Agent/LLM·분석 로그·PWA 캐시에 전달하지 않는다.
+SensitiveAccountFilter는 Bearer 검증 후 /api/v1/accounts 및 /api/v1/orders 하위 경로에서 서버 DB의 패스키 등록 상태를 확인한다.
+미등록은 403 PASSKEY_REQUIRED다. 사용자 입력의 registered 플래그·로컬 설정을 신뢰하지 않는다.
+등록 뒤 조회를 통과해도 실제 자원 소유권·공유 계좌 허용 사용자 검증은 각 API에서 별도로 해야 한다.
+
+계좌 변경·주문 쓰기는 작업 내용과 연결된 재인증이 아직 후속이므로 현재 403 PASSKEY_REAUTHENTICATION_REQUIRED로 차단한다.
+이 필터를 통과했다고 주문을 체결하지 않는다. 후속 승인은 사용자/작업 ID/종목/수량/가격/버전/만료와 연결된 일회 WebAuthn 증거를 검증한 뒤 열어야 한다.
+현재 실제 계좌 조회·주문 API 구현 완료를 뜻하지 않는다. 예정 API는 위 경로와 경계를 따른다.
 
 ## API
 
-먼저 GET /api/v1/auth/csrf로 X-CSRF-TOKEN과 쿠키를 받는다. 아래 쓰기 요청은 해당 헤더·쿠키를 함께 보낸다.
+모든 쓰기는 GET /api/v1/auth/csrf로 받은 X-CSRF-TOKEN·쿠키가 필요하다. 등록/로그인/갱신 뒤 CSRF를 다시 받는다.
 
-| 메서드·경로 | 입력 / 결과 |
+| 메서드·경로 | 입력·결과 |
 | --- | --- |
-| POST /api/v1/auth/passkeys/email | email, purpose=SIGNUP 또는 RECOVER → 202 |
-| POST /api/v1/auth/passkeys/email/confirm | token → purpose/email + 한시적 HttpOnly 권한 쿠키 |
-| GET /api/v1/auth/passkeys/flow | 현재 확인된 purpose/email. 만료는 400 |
-| POST /api/v1/auth/passkeys/signup/options | displayName(선택), termsAccepted=true, privacyAccepted=true, investmentProfileConsent=false 기본 → ceremonyId/publicKey |
-| POST /api/v1/auth/passkeys/recover/options | recoveryCode → 새 등록 옵션 |
-| POST /api/v1/auth/passkeys/register | ceremonyId, credential(WebAuthn 표준 JSON) → authentication(TokenResponse), recoveryCodes[8] |
-| POST /api/v1/auth/passkeys/login/options | 빈 객체 → 발견형 인증 옵션 |
-| POST /api/v1/auth/passkeys/login | ceremonyId, credential → TokenResponse + Refresh 쿠키 |
-| POST /api/v1/members/security/recovery-codes/options | Bearer+CSRF → 현재 회원의 재인증 옵션 |
-| POST /api/v1/members/security/recovery-codes/confirm | Bearer+CSRF, ceremonyId/credential → 새 authentication/recoveryCodes |
-| GET /api/v1/members/me | Bearer → 회원 정보 |
+| POST /api/v1/auth/passkeys/email | email, purpose=SIGNUP / PASSWORD_RESET / RECOVER → 202 |
+| POST /api/v1/auth/passkeys/email/confirm | 메일 token → purpose/email + 10분 HttpOnly 권한 쿠키 |
+| GET /api/v1/auth/passkeys/flow | 현재 브라우저의 확인 상태. 권한 없음/만료는 PASSKEY_FLOW_EXPIRED; 확인 전 대기는 FE가 대기 상태로 구분 |
+| POST /api/v1/auth/password/signup | password(8~128), displayName(선택), termsAccepted/privacyAccepted=true, investmentProfileConsent=false 기본 → TokenResponse |
+| POST /api/v1/auth/password/login | email/password → TokenResponse |
+| POST /api/v1/auth/password/reset | PASSWORD_RESET 확인 쿠키 + password → 204, 기존 세션·현재 쿠키 폐기 |
+| GET /api/v1/members/security/passkeys | Bearer → passwordEnabled/passkeyRegistered |
+| POST /api/v1/members/security/passkeys/options | Bearer AND CSRF + 현재 password → 첫 패스키 등록 옵션 |
+| POST /api/v1/members/security/passkeys/confirm | Bearer AND CSRF + ceremonyId/credential → 새 TokenResponse, 이전 로그인 폐기 |
+| POST /api/v1/auth/passkeys/login/options, /login | 발견형 기기 로그인 옵션·서명 검증 |
+| POST /api/v1/auth/passkeys/recover/options | RECOVER 확인 쿠키 + recoveryCode → 대체 등록 옵션 |
+| POST /api/v1/auth/passkeys/register | ceremonyId/credential → authentication/recoveryCodes. 기기 복구/기존 패스키 전용 가입 호환 경로 |
+| POST /api/v1/members/security/recovery-codes/options, /confirm | Bearer AND CSRF + 현재 패스키 재인증 → 코드 선택 발급/교체 |
+| GET /api/v1/members/me | Bearer → 현재 회원 |
 | POST /api/v1/auth/refresh, /logout | 기존 회전·폐기 계약 |
 
-등록/로그인/갱신 성공 후 CSRF 쿠키가 교체되므로 다음 쓰기 전에 다시 받는다.
-Swagger는 API 계약 확인용이다. 브라우저 WebAuthn 생성/서명은 프런트의 localhost 화면에서 실행한다.
+기존 passkeys/signup/options는 호환 경로이며 기본 UI에서 사용하지 않는다. 예전 /auth/register·/auth/login은 별도 legacy flag의 호환 API다.
+Swagger는 계약 확인용이고, OS WebAuthn 생성/서명은 프런트에서 실행한다.
 
-| 오류 코드 | HTTP | 의미 |
+## 저장과 동시성
+
+Controller → Service → Repository. 회원 전용 MySQL: 회원/동의, Argon2id 비밀번호 해시, Credential 공개키·카운터·백업/UV 메타데이터, 선택 복구 코드 SHA-256.
+전용 Redis: 일회 이메일/가입 권한/challenge, Refresh 회전·폐기·요청 제한. 기존 DATA DB와 마이그레이션을 공유하지 않는다.
+V4 테이블은 passkey_credentials / member_recovery_codes다. 생체정보·PIN·개인키는 저장하지 않는다.
+
+해시 계산·SMTP는 DB 트랜잭션 밖에서 한다. 가입은 메일 소유 확인 후에만 회원을 만든다.
+PasswordAccountService는 회원 잠금 아래 비밀번호 확정·토큰 발급을 처리하고, 로그인 때 해시 확인 이후 재설정이 끼어들면 이전 해시의 토큰 발급을 거절한다.
+선택 등록은 발급 브라우저·회원·현재 비밀번호 해시 버전에 묶는다. 옵션 뒤 비밀번호 변경 시 해당 등록 증거는 무효다.
+동일 회원의 복구·로그인·키 추가는 회원 → Credential 순서로 직렬화한다. MySQL/Redis는 분산 트랜잭션이 아니므로 부분 실패를 성공으로 폴백하거나 쓰기를 자동 재전송하지 않는다.
+
+## 보안과 예외
+
+- WebAuthn4J 0.31.8, ES256, attestation none. RP ID/정확한 Origin/challenge/UP/UV/서명/소유권/카운터·백업 상태를 검증한다.
+- 발견형 userHandle은 필수 일치다. allowCredentials 재인증은 누락을 허용하되 값이 있으면 회원과 비교한다.
+- 공개키는 라이브러리 구현 객체 대신 버전 DTO로 저장·복원한다. PIN/패턴 인증 선택은 서비스가 강제하지 않는다.
+- 메일 링크 256비트·15분, 재발송 시 이전 링크 폐기, 명시적 POST에서 일회 소비. fragment는 라우터 초기화 전에 지운다. GET/미리보기로 소비하지 않는다.
+- 확인 권한 10분, challenge 3분. Cookie는 HttpOnly/Strict, 운영 Secure/__Host/Domain 없음. Redis Lua는 용도·브라우저 결합과 소비를 원자 처리한다.
+- 로그인 옵션/완료 각각 IP 15분 50회, 비밀번호 로그인은 이메일 15분 10회도 제한한다. verify IP 15분 20회; 메일 IP 1시간 20회·이메일 3회. 해시 키를 쓰고 본문은 16KiB 상한이다.
+- 코드 발급을 선택하면 128비트 코드 8개를 한 번 표시하고 해시만 남긴다. 재발급은 현재 패스키 재인증·기존 코드/로그인 전체 폐기를 요구한다.
+- 메일 응답은 가입 여부와 무관하게 동일하게 제공한다. 이메일 확인 뒤 업무 동작에 필요한 회원 상태는 별도 검사한다.
+- 기존 키를 비밀번호 재설정만으로 교체하지 않는다. 일반 로그인 성공/패스키 등록 사실은 금융 작업 승인 증거가 아니다.
+- 인증 응답 no-store. 비밀번호/코드/메일 원문은 로그·Agent·LLM·분석·PWA 캐시·클라이언트 영구 저장소에 전달하지 않는다.
+
+| 코드 | HTTP | 다음 동작 |
 | --- | --- | --- |
-| PASSKEY_FLOW_EXPIRED | 400 | 한시 권한/challenge 만료·소비·용도 불일치 |
-| PASSKEY_VERIFICATION_FAILED | 401 | Origin·서명·UV·소유권 등 검증 실패 |
-| PASSKEY_ALREADY_REGISTERED | 409 | Credential 중복 |
-| ACCOUNT_ALREADY_REGISTERED | 409 | 이메일 확인 후 이미 활성인 가입 확인 |
-| RECOVERY_PROOF_INVALID | 400 | 이메일과 복구 코드 조합 불일치 |
-| AUTH_RATE_LIMITED | 429 | 요청 제한 |
-| AUTH_SERVICE_UNAVAILABLE | 503 | 일시 인증 저장소/메일 장애 |
+| MEMBER_INPUT_INVALID | 400 | 해당 입력 확인. 유효하지 않은 입력은 확인 권한을 소비하지 않음 |
+| PASSKEY_FLOW_EXPIRED | 400 | 확인 전이면 대기 안내; 확인 후 만료라면 새 이메일로 재시작 |
+| EMAIL_VERIFICATION_INVALID | 400 | 최근 링크 확인/메일 재요청 |
+| AUTHENTICATION_FAILED | 401 | 이메일·비밀번호 확인 |
+| PASSWORD_REAUTHENTICATION_FAILED | 401 | 현재 비밀번호 재확인 |
+| PASSKEY_VERIFICATION_FAILED | 401 | 등록 기기로 재시도/기기 복구 |
+| ACCOUNT_ALREADY_REGISTERED / PASSKEY_ALREADY_REGISTERED | 409 | 기존 로그인/기기 사용 |
+| PASSKEY_REQUIRED | 403 | 보안 설정에서 선택 간편인증 등록 |
+| PASSKEY_REAUTHENTICATION_REQUIRED | 403 | 작업 결합 재인증 후속 구현 전 금융 쓰기 차단 |
+| AUTH_RATE_LIMITED | 429 | 자동 반복 없이 대기 |
+| AUTH_SERVICE_UNAVAILABLE | 503 | 메일/인증 저장소 일시 장애; 안전한 수동 재진입 |
 
-MemberError enum은 업무 코드, MemberApiError는 한국어 고정 문구/HTTP 매핑이다. SQL·암호 검증 상세는 응답하지 않는다.
-알 수 없는 내부 오류는 기존 global 처리기의 500을 유지한다.
+MemberError enum과 MemberApiError가 업무 코드/고정 한국어 문구/HTTP를 분리한다. 필터도 같은 ProblemDetail을 사용한다.
+DB 영구·미분류 오류는 500, 분류된 일시 오류만 503이다. 내부 예외 원문은 응답하지 않는다.
 
-## 로컬 실행
-
-JDK 21과 Docker를 준비하고 tools/member-local.ps1 Start → Run을 실행한다.
-.env.auth.local은 추적하지 않으며 설정 예시는 .env.example을 따른다. Run -Mailpit은 외부 메일 대신 로컬 수신함을 쓴다.
-프런트는 http://localhost:5173을 사용한다. 127.0.0.1은 RP ID localhost와 다르므로 패스키 화면 주소로 쓰지 않는다.
+## 로컬·검증
 
 ```powershell
 ./tools/member-local.ps1 Start
 ./tools/member-local.ps1 Run -Mailpit
-# 자동 테스트: 별도 imhear_member_test / Redis DB·namespace 사용, 메일은 항상 Mailpit
 ./tools/member-local.ps1 Test
-# 프런트 실제 API 테스트 전용: 8081 / 테스트 DB / Redis 13 / Mailpit / 별도 제한 키
+# 실제 브라우저 E2E 전용: 8081 / 테스트 DB / Redis 13 / 독립 제한 키 / Mailpit 강제
 ./tools/member-local.ps1 RunE2e
 ```
 
-운영은 같은 HTTPS origin의 역방향 프록시 /api를 사용하고 MEMBER_COOKIE_SECURE=true,
-MEMBER_PASSKEY_RP_ID, MEMBER_PASSKEY_ORIGIN, MEMBER_FRONTEND_URL을 실제 단일 도메인에 맞춘다.
-RP ID가 바뀌면 기존 패스키를 그대로 사용할 수 없다. DB/Redis/키 파일의 비밀값은 secret 주입한다.
+.env.auth.local은 추적하지 않는다. 일반 Run은 설정한 SMTP, Test/RunE2e는 Mailpit만 사용한다.
+브라우저 주소는 http://localhost:5173이며 RP ID와 일치해야 한다. 배포는 단일 HTTPS origin /api 프록시와 실제 RP/Origin/메일 URL 설정이 필요하다.
+MEMBER_PASSWORD_ENABLED=false는 **예전 등록 API**의 비활성 값이다. 새 /auth/password/*는 현재 이메일 확인 모듈과 함께 동작한다.
+기존 호환 등록 API와 새 가입 API의 동시 활성화는 거절한다.
 
-기본은 MEMBER_PASSWORD_ENABLED=false, MEMBER_PASSKEYS_ENABLED=true. 이전 비밀번호 API는 이중 활성화를 거절하며,
-호환 검증 때만 password=true/passkeys=false로 켠다. 기존 인증 브랜치를 기본 가입 UI에 섞지 않는다.
-
-## 검증과 후속
-
-실제 서명·MySQL/Redis/Mailpit 검증과 브라우저 가상 인증기로 가입/로그인/복구/재발급을 확인한다.
-Origin/challenge/UV/서명/카운터·재사용·다른 브라우저·메일 재발송·기존 자격 폐기를 검사한다.
-결과는 [검증 기록](evidence/passkey-auth-validation.md)을 참조한다.
-
-실제 iOS VoiceOver/Android TalkBack/NVDA, Face ID/PIN·동기화 패스키, 운영 HTTPS·SMTP 배달성은 별도 검증한다.
-소셜 로그인, 추가 패스키 관리, 기기 변경 보안 알림, 주문 내용에 결합한 단계 상승 인증, 수동 본인확인 복구는 미구현이다.
-[WebAuthn4J](https://webauthn4j.github.io/webauthn4j/en/), [접근 가능한 인증](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html)을 참고했다.
+[검증 기록](evidence/passkey-auth-validation.md)에 실패·취소·재사용·동시성·성능과 한계를 남긴다.
+실제 VoiceOver/TalkBack/NVDA·OS PIN/패턴·동기화 기기, 운영 HTTPS/SMTP, 수동 본인확인 복구·보안 변경 알림·소셜 OAuth·주문 결합 재인증은 별도 후속이다.
+참고: [FIDO 패스키](https://fidoalliance.org/passkeys/), [접근 가능한 인증](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html).
