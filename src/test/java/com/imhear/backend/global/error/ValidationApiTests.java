@@ -34,18 +34,28 @@ class ValidationApiTests {
 
     @Test
     void validInputReachesController() throws Exception {
-        mvc.perform(post("/contract/validation/body")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"valid\",\"quantity\":1}"))
+        mvc.perform(
+                        post("/contract/validation/body")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract"))
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"valid\",\"quantity\":1}"))
                 .andExpect(status().isOk());
         assertThat(controller.calls.get()).isEqualTo(1);
     }
 
     @Test
     void bodyValidationProvidesSafeFieldGuidanceBeforeController() throws Exception {
-        var result = mvc.perform(post("/contract/validation/body")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"\",\"quantity\":0}"))
+        var result = mvc.perform(
+                        post("/contract/validation/body")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract"))
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"\",\"quantity\":0}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.fieldErrors[?(@.field == 'name')].code").value("REQUIRED"))
@@ -61,7 +71,10 @@ class ValidationApiTests {
 
     @Test
     void nativeMethodInputValidationRemains400() throws Exception {
-        var result = mvc.perform(get("/contract/validation/parameter?limit=0"))
+        var result = mvc.perform(
+                        get("/contract/validation/parameter?limit=0")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("limit"))
                 .andExpect(jsonPath("$.fieldErrors[0].code").value("OUT_OF_RANGE"))
@@ -73,7 +86,10 @@ class ValidationApiTests {
 
     @Test
     void invalidReturnValueIsAnInternalErrorNotAnInputMistake() throws Exception {
-        var result = mvc.perform(get("/contract/validation/return"))
+        var result = mvc.perform(
+                        get("/contract/validation/return")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract")))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
                 .andExpect(jsonPath("$.fieldErrors").doesNotExist())
@@ -85,10 +101,15 @@ class ValidationApiTests {
     @Test
     void mapKeysAndRejectedValuesAreNotReflectedAndErrorsAreBounded() throws Exception {
         String children = String.join(",", Collections.nCopies(30, "{\"label\":\"\"}"));
-        var response = mvc.perform(post("/contract/validation/nested")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(
-                                "{\"entries\":{\"private-map-key\":{\"label\":\"\"}},\"children\":[" + children + "]}"))
+        var response = mvc.perform(
+                        post("/contract/validation/nested")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract"))
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"entries\":{\"private-map-key\":{\"label\":\"\"}},\"children\":[" + children
+                                        + "]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors.length()").value(20))
                 .andReturn()
@@ -99,7 +120,10 @@ class ValidationApiTests {
 
     @Test
     void parameterGuidanceUsesThePublicAlias() throws Exception {
-        mvc.perform(get("/contract/validation/alias?count=0"))
+        mvc.perform(
+                        get("/contract/validation/alias?count=0")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("count"));
         assertThat(controller.calls.get()).isZero();
@@ -107,9 +131,14 @@ class ValidationApiTests {
 
     @Test
     void nestedMapErrorsUseOnlyTheDeclaredRoot() throws Exception {
-        var response = mvc.perform(post("/contract/validation/nested")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"entries\":{\"private-map-key\":{\"label\":\"\"}},\"children\":[]}"))
+        var response = mvc.perform(
+                        post("/contract/validation/nested")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract"))
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"entries\":{\"private-map-key\":{\"label\":\"\"}},\"children\":[]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("entries"))
                 .andReturn()
@@ -119,9 +148,14 @@ class ValidationApiTests {
 
     @Test
     void malformedJsonDoesNotExposeItsContent() throws Exception {
-        var response = mvc.perform(post("/contract/validation/body")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"private-input\",\"quantity\":\"private-input\"}"))
+        var response = mvc.perform(
+                        post("/contract/validation/body")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract"))
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"private-input\",\"quantity\":\"private-input\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andReturn()

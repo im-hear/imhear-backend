@@ -24,7 +24,10 @@ class BusinessExceptionApiTests {
 
     @Test
     void twoDomainsReachOneGlobalHandlerWithoutDomainAdvice() throws Exception {
-        var member = mvc.perform(get("/contract/business/member"))
+        var member = mvc.perform(
+                        get("/contract/business/member")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract")))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(header().string("Cache-Control", "no-store"))
@@ -36,14 +39,20 @@ class BusinessExceptionApiTests {
                 .contains("회원을 찾을 수 없어요.")
                 .contains("urn:uuid:" + member.getHeader("X-Trace-Id"))
                 .doesNotContain("private-data");
-        mvc.perform(get("/contract/business/order"))
+        mvc.perform(
+                        get("/contract/business/order")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("ORDER_REJECTED"));
     }
 
     @Test
     void anUnregisteredBusinessReasonFailsClosed() throws Exception {
-        var response = mvc.perform(get("/contract/business/unknown"))
+        var response = mvc.perform(
+                        get("/contract/business/unknown")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract")))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
                 .andExpect(jsonPath("$.retryable").value(false))

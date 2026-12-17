@@ -53,6 +53,13 @@ Swagger의 `Try it out` → `Execute`로 요청할 수 있습니다. 기본 실�
 실제 KIS 조회 결과를 보려면 [REST 데이터 연결 절차](docs/market-api.md#실제-kis-rest-데이터로-로컬-실행)를 따릅니다.
 문서는 `local` 프로필에서 기본 활성화하며, 다른 프로필에서는 `API_DOCS_ENABLED=true`일 때만 활성화합니다.
 
+## 회원 인증
+
+이 브랜치는 이메일 확인 + 비밀번호로 가입·로그인하고 패스키는 가입 후 선택 등록한다.
+비밀번호 재설정과 패스키 분실 복구를 구분하고 계좌·주문 경로는 추가 보호한다. [API·보안·로컬 실행](docs/passkey-auth.md)을 따른다.
+프런트 접속은 RP ID가 일치하는 http://localhost:5173을 사용한다.
+Swagger만으로 OS 패스키 생성/인증을 대신할 수는 없다.
+
 ## 뉴스·공시 조회
 
 `GET /api/v1/news?symbol=005930`, `GET /api/v1/disclosures?symbol=005930`을 제공합니다.
@@ -114,3 +121,15 @@ GitHub Actions는 설정만 추가했으며 원격 실행 결과는 아직 없�
 Maven Wrapper 설치 파일을 받지 못하면 컴파일·테스트가 시작되지 않습니다.
 CI와 Docker는 설치 단계만 최대3회 확인하고, 실제 verify는 한 번 실행합니다.
 [원인 확인·재시도 정책·검증](docs/troubleshooting/maven-wrapper-download.md)을 참고하세요.
+
+## 이메일 회원 인증
+
+이메일 가입·인증·로그인·Access JWT/Refresh 쿠키 기반 회원 API는 [회원 인증 계약](docs/member-auth.md)을 확인하세요. 전용 로컬 인프라는 tools/member-local.ps1 Start, 실제 인프라 테스트는 Test, 서버는 Run으로 실행합니다. JDK 21이 필요합니다.
+
+## 결함 재발 방지 CI
+
+[검증 기준과 실행 표](docs/engineering/quality-gates.md)를 따른다. 일반 PR은 서식·단위/HTTP·구조 검사와 JAR 패키징만 실행한다. 인증·권한·공통 설정·배포·의존성 변경은 실제 저장소 통합과 Docker 인증·다중 탭 검사를 추가한다. 문서 전용 PR은 제품 빌드를 생략한다. main/develop push와 수동 실행은 전체 검사다. 판정할 수 없는 변경은 전체 검사를 실행한다.
+
+full 검사는 quality에서 생성한 JAR을 같은 workflow의 아티팩트로 받아 `docker build --target ci-runtime`으로 재사용한다. 기본 `docker build .`는 기존 Maven verify를 포함한다. CI용 JAR 하나만 Docker 컨텍스트에 허용하고 다른 target 출력과 비밀 파일은 제외한다. 최종 `check`는 계획한 검사와 실제 결과가 일치해야 통과한다. 일반 PR 2분 안팎은 최적화 목표이며 측정 결과와 구분한다.
+
+로컬에서 변경 기능의 정상·실패 흐름을 검사하는 책임은 유지한다. 실제 보조기술·기기 인증·운영 부하와 GitHub 필수 체크 설정은 자동 검사 범위와 구분한다.
