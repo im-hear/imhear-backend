@@ -28,6 +28,8 @@ import tools.jackson.databind.*;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "member.enabled=true",
+            "member.password-enabled=true",
+            "member.passkeys.enabled=false",
             "member.cookie-secure=false",
             "member.mail-starttls=false",
             "server.forward-headers-strategy=none"

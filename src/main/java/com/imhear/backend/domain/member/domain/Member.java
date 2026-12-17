@@ -54,6 +54,13 @@ public class Member {
         this.status = Status.PENDING;
     }
 
+    public void completeSignup(String name, boolean consent, Instant now) {
+        displayName = name;
+        investmentProfileConsent = consent;
+        consentedAt = now;
+        activate(now);
+    }
+
     public long issueVerification() {
         return ++verificationGeneration;
     }

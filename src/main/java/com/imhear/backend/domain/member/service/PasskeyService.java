@@ -1,0 +1,201 @@
+package com.imhear.backend.domain.member.service;
+
+import static com.imhear.backend.domain.member.domain.PasskeyState.Kind.*;
+
+import com.imhear.backend.domain.member.config.PasskeySettings;
+import com.imhear.backend.domain.member.domain.*;
+import com.imhear.backend.domain.member.dto.*;
+import com.imhear.backend.domain.member.exception.MemberError;
+import com.imhear.backend.domain.member.repository.*;
+import com.imhear.backend.global.error.BusinessException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.*;
+
+public class PasskeyService {
+    private final PasskeyStateStore states;
+    private final PasskeyAccountService accounts;
+    private final PasskeyVerifier verifier;
+    private final PasskeyMailSender mail;
+    private final AuthRateLimiter limits;
+    private final PasskeySettings settings;
+
+    public PasskeyService(
+            PasskeyStateStore states,
+            PasskeyAccountService accounts,
+            PasskeyVerifier verifier,
+            PasskeyMailSender mail,
+            AuthRateLimiter limits,
+            PasskeySettings settings) {
+        this.states = states;
+        this.accounts = accounts;
+        this.verifier = verifier;
+        this.mail = mail;
+        this.limits = limits;
+        this.settings = settings;
+    }
+
+    public void email(String input, boolean recovery, String address) {
+        String email;
+        try {
+            email = EmailAddress.normalize(input);
+        } catch (IllegalArgumentException error) {
+            throw new BusinessException(MemberError.MEMBER_INPUT_INVALID, error);
+        }
+        limits.check(recovery ? "recovery-mail" : "signup-mail", address, email);
+        if (recovery
+                && accounts.byEmail(email)
+                        .filter(member -> member.status() == Member.Status.ACTIVE)
+                        .isEmpty()) return;
+        String secret = VerificationTokens.create();
+        states.mail(secret, new PasskeyState(recovery ? MAIL_RECOVER : MAIL_SIGNUP, email, "", "", "", "", false, ""));
+        mail.confirmation(email, secret, recovery);
+    }
+
+    public record Confirmation(String cookie, PasskeyResponses.Flow flow) {
+        @Override
+        public String toString() {
+            return "Confirmation[redacted]";
+        }
+    }
+
+    public Confirmation confirm(String token, String address) {
+        limits.check("verify", address, null);
+        var email = states.consumeMail(token);
+        String secret = VerificationTokens.create();
+        String memberId = accounts.byEmail(email.email()).map(Member::id).orElseGet(() -> UUID.randomUUID()
+                .toString());
+        var flow = new PasskeyState(
+                email.kind() == MAIL_RECOVER ? FLOW_RECOVER : FLOW_SIGNUP,
+                email.email(),
+                memberId,
+                "",
+                "",
+                "",
+                false,
+                "");
+        states.put("flow", secret, flow, Duration.ofMinutes(10));
+        return new Confirmation(
+                secret, new PasskeyResponses.Flow(flow.kind() == FLOW_RECOVER ? "RECOVER" : "SIGNUP", flow.email()));
+    }
+
+    public PasskeyResponses.Flow flow(String secret) {
+        var state = states.read("flow", secret);
+        return new PasskeyResponses.Flow(state.kind() == FLOW_RECOVER ? "RECOVER" : "SIGNUP", state.email());
+    }
+
+    public PasskeyResponses.Options signup(String secret, String name, boolean consent, String address) {
+        limits.check("passkey-options", address, null);
+        var state = states.read("flow", secret);
+        if (state.kind() != FLOW_SIGNUP) throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
+        if (accounts.byEmail(state.email())
+                .filter(member -> member.status() == Member.Status.ACTIVE)
+                .isPresent()) throw new BusinessException(MemberError.ACCOUNT_ALREADY_REGISTERED);
+        String displayName = name == null || name.isBlank() ? "아임히어 회원" : name.strip();
+        return registration(secret, state, REGISTER_SIGNUP, displayName, consent, "");
+    }
+
+    public PasskeyResponses.Options recovery(String secret, String code, String address) {
+        limits.check("verify", address, null);
+        var state = states.read("flow", secret);
+        if (state.kind() != FLOW_RECOVER) throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
+        String hash = accounts.recoveryHash(state.memberId(), code);
+        return registration(secret, state, REGISTER_RECOVER, "", false, hash);
+    }
+
+    private PasskeyResponses.Options registration(
+            String flow,
+            PasskeyState prior,
+            PasskeyState.Kind kind,
+            String name,
+            boolean consent,
+            String recoveryHash) {
+        String id = VerificationTokens.create(), challenge = VerificationTokens.create();
+        states.put(
+                "ceremony",
+                id,
+                new PasskeyState(
+                        kind,
+                        prior.email(),
+                        prior.memberId(),
+                        VerificationTokens.hash(flow),
+                        challenge,
+                        name,
+                        consent,
+                        recoveryHash),
+                Duration.ofMinutes(3));
+        return new PasskeyResponses.Options(
+                id,
+                Map.of(
+                        "challenge",
+                        challenge,
+                        "rp",
+                        Map.of("id", settings.rpId(), "name", "I'm Hear"),
+                        "user",
+                        Map.of(
+                                "id",
+                                Base64.getUrlEncoder()
+                                        .withoutPadding()
+                                        .encodeToString(prior.memberId().getBytes(StandardCharsets.UTF_8)),
+                                "name",
+                                prior.email(),
+                                "displayName",
+                                name.isBlank() ? "아임히어 회원" : name),
+                        "pubKeyCredParams",
+                        List.of(Map.of("type", "public-key", "alg", -7)),
+                        "timeout",
+                        60000,
+                        "attestation",
+                        "none",
+                        "authenticatorSelection",
+                        Map.of("residentKey", "required", "requireResidentKey", true, "userVerification", "required"),
+                        "extensions",
+                        Map.of("credProps", true)));
+    }
+
+    public PasskeyResponses.Enrolled enroll(
+            String secret, String ceremony, String response, String previousRefresh, String address) {
+        limits.check("verify", address, null);
+        var flow = states.read("flow", secret);
+        var state = states.consume("ceremony", ceremony, VerificationTokens.hash(secret));
+        if (!state.email().equals(flow.email())
+                || !state.memberId().equals(flow.memberId())
+                || !((state.kind() == REGISTER_SIGNUP && flow.kind() == FLOW_SIGNUP)
+                        || (state.kind() == REGISTER_RECOVER && flow.kind() == FLOW_RECOVER)))
+            throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
+        var credential = verifier.register(response, state.challenge());
+        states.consume("flow", secret, "");
+        return accounts.enroll(state, credential, previousRefresh);
+    }
+
+    public PasskeyResponses.Options loginOptions(String browser, String address) {
+        limits.check("login", address, null);
+        String id = VerificationTokens.create(), challenge = VerificationTokens.create();
+        states.put(
+                "ceremony",
+                id,
+                new PasskeyState(LOGIN, "", "", VerificationTokens.hash(browser), challenge, "", false, ""),
+                Duration.ofMinutes(3));
+        return new PasskeyResponses.Options(
+                id,
+                Map.of(
+                        "challenge",
+                        challenge,
+                        "rpId",
+                        settings.rpId(),
+                        "timeout",
+                        60000,
+                        "allowCredentials",
+                        List.of(),
+                        "userVerification",
+                        "required"));
+    }
+
+    public IssuedTokens login(
+            String browser, String ceremony, String response, String previousRefresh, String address) {
+        limits.check("login", address, null);
+        var state = states.consume("ceremony", ceremony, VerificationTokens.hash(browser));
+        if (state.kind() != LOGIN) throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
+        return accounts.authenticate(response, state.challenge(), previousRefresh);
+    }
+}

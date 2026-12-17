@@ -1,4 +1,4 @@
-param([ValidateSet('Start', 'Test', 'Run')][string]$Action = 'Start')
+param([ValidateSet('Start', 'Test', 'Run')][string]$Action = 'Start', [switch]$Mailpit)
 $ErrorActionPreference = 'Stop'
 $repoPath = Split-Path $PSScriptRoot -Parent
 Push-Location $repoPath
@@ -19,6 +19,14 @@ try {
             if ($Matches[1] -eq 'MEMBER_MYSQL_ROOT_PASSWORD') { $memberRootPassword = $Matches[2] }
             else { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
         }
+    }
+    if ($Mailpit) {
+        $env:MEMBER_MAIL_HOST = '127.0.0.1'
+        $env:MEMBER_MAIL_PORT = '11035'
+        $env:MEMBER_MAIL_USERNAME = ''
+        $env:MEMBER_MAIL_PASSWORD = ''
+        $env:MEMBER_MAIL_FROM = 'no-reply@imhear.local'
+        $env:MEMBER_MAIL_STARTTLS = 'false'
     }
     if ($Action -eq 'Start' -or $Action -eq 'Run') {
         $privateKeyPath = Join-Path $repoPath 'var/auth-keys/private.pem'
@@ -67,3 +75,4 @@ try {
         if ($LASTEXITCODE -ne 0) { throw '회원 서버 실행 실패' }
     }
 } finally { Pop-Location }
+

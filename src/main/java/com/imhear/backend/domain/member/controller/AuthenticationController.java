@@ -13,7 +13,9 @@ import org.springframework.web.bind.annotation.*;
 @SecurityRequirement(name = "csrf")
 @RestController
 @RequestMapping("/api/v1/auth")
-@ConditionalOnProperty(name = "member.enabled", havingValue = "true")
+@ConditionalOnProperty(
+        name = {"member.enabled", "member.password-enabled"},
+        havingValue = "true")
 public class AuthenticationController {
     private final AuthenticationService authentication;
     private final MemberTokenService tokens;

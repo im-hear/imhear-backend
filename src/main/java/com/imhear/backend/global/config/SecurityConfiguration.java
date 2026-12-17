@@ -118,10 +118,18 @@ public class SecurityConfiguration {
                                         "/swagger-ui/**",
                                         "/swagger-ui.html",
                                         "/v3/api-docs/**",
-                                        "/api/v1/auth/csrf")
+                                        "/api/v1/auth/csrf",
+                                        "/api/v1/auth/passkeys/flow")
                                 .permitAll()
                                 .requestMatchers(
                                         HttpMethod.POST,
+                                        "/api/v1/auth/passkeys/email",
+                                        "/api/v1/auth/passkeys/email/confirm",
+                                        "/api/v1/auth/passkeys/signup/options",
+                                        "/api/v1/auth/passkeys/recover/options",
+                                        "/api/v1/auth/passkeys/register",
+                                        "/api/v1/auth/passkeys/login/options",
+                                        "/api/v1/auth/passkeys/login",
                                         "/api/v1/auth/register",
                                         "/api/v1/auth/login",
                                         "/api/v1/auth/refresh",
