@@ -21,9 +21,6 @@ public class Member {
     @Column(nullable = false, length = 30)
     private String displayName;
 
-    @Column(nullable = false, length = 255)
-    private String passwordHash;
-
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private Status status;
@@ -47,17 +44,10 @@ public class Member {
 
     protected Member() {}
 
-    public Member(
-            String id,
-            String email,
-            String displayName,
-            String passwordHash,
-            boolean investmentProfileConsent,
-            Instant now) {
+    public Member(String id, String email, String displayName, boolean investmentProfileConsent, Instant now) {
         this.id = id;
         this.email = email;
         this.displayName = displayName;
-        this.passwordHash = passwordHash;
         this.investmentProfileConsent = investmentProfileConsent;
         this.consentedAt = now;
         this.createdAt = now;
@@ -68,8 +58,7 @@ public class Member {
         return ++verificationGeneration;
     }
 
-    public void activate(Instant now, String confirmedPasswordHash) {
-        passwordHash = confirmedPasswordHash;
+    public void activate(Instant now) {
         status = Status.ACTIVE;
         verifiedAt = now;
     }
@@ -84,10 +73,6 @@ public class Member {
 
     public String displayName() {
         return displayName;
-    }
-
-    public String passwordHash() {
-        return passwordHash;
     }
 
     public Status status() {

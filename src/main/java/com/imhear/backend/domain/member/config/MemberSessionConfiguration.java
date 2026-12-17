@@ -9,6 +9,7 @@ import org.springframework.context.annotation.*;
 import org.springframework.data.redis.connection.*;
 import org.springframework.data.redis.connection.lettuce.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.session.data.redis.config.annotation.web.http.EnableRedisHttpSession;
 import org.springframework.session.web.http.*;
 
@@ -56,7 +57,7 @@ public class MemberSessionConfiguration {
             MemberService members,
             RegistrationService registrations,
             AuthRateLimiter limiter,
-            org.springframework.security.crypto.password.PasswordEncoder passwords) {
+            PasswordEncoder passwords) {
         return new AuthenticationService(members, registrations, limiter, passwords);
     }
 }

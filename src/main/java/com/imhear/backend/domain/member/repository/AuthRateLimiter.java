@@ -5,7 +5,8 @@ import com.imhear.backend.global.error.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
-import org.springframework.dao.DataAccessException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
@@ -37,12 +38,12 @@ public class AuthRateLimiter {
         try {
             Long count = redis.execute(COUNT, List.of(namespace + ":" + key), Integer.toString(seconds));
             if (count == null) {
-                throw new BusinessException(MemberError.AUTH_SERVICE_UNAVAILABLE);
+                throw new IllegalStateException("Rate counter returned no result");
             }
             if (count > max) {
                 throw new BusinessException(MemberError.AUTH_RATE_LIMITED);
             }
-        } catch (DataAccessException error) {
+        } catch (RedisConnectionFailureException | QueryTimeoutException error) {
             throw new BusinessException(MemberError.AUTH_SERVICE_UNAVAILABLE, error);
         }
     }

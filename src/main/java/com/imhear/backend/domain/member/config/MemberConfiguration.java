@@ -28,8 +28,12 @@ public class MemberConfiguration {
     @ConditionalOnProperty(name = "member.enabled", havingValue = "true")
     static class Enabled {
         @Bean
-        MemberService memberService(MemberRepository members, EmailVerificationRepository verifications, Clock clock) {
-            return new MemberService(members, verifications, clock);
+        MemberService memberService(
+                MemberRepository members,
+                EmailVerificationRepository verifications,
+                EmailCredentialRepository credentials,
+                Clock clock) {
+            return new MemberService(members, verifications, credentials, clock);
         }
 
         @Bean

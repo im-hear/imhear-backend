@@ -3,6 +3,7 @@ package com.imhear.backend.domain.member;
 import static org.assertj.core.api.Assertions.*;
 
 import com.imhear.backend.domain.member.domain.Member;
+import com.imhear.backend.domain.member.repository.EmailCredentialRepository;
 import com.imhear.backend.domain.member.repository.MemberRepository;
 import com.imhear.backend.domain.member.service.VerificationTokens;
 import java.net.*;
@@ -46,6 +47,9 @@ class MemberIntegrationTests {
     @Autowired
     org.springframework.data.redis.connection.RedisConnectionFactory redisConnectionFactory;
 
+    @Autowired
+    EmailCredentialRepository credentials;
+
     private CookieManager cookies;
     private HttpClient client;
     private String csrf;
@@ -86,7 +90,11 @@ class MemberIntegrationTests {
         assertThat(members.findByEmail(email).orElseThrow().status()).isEqualTo(Member.Status.PENDING);
         assertThat(login(email).statusCode()).isEqualTo(401);
         String token = mailToken(email);
-        assertThat(members.findByEmail(email).orElseThrow().passwordHash()).startsWith("$argon2id$");
+        assertThat(credentials
+                        .findById(members.findByEmail(email).orElseThrow().id())
+                        .orElseThrow()
+                        .passwordHash())
+                .startsWith("$argon2id$");
         assertThat(post("/email-verifications/confirm", Map.of("token", token)).statusCode())
                 .isEqualTo(204);
         String before = sessionId();
@@ -174,12 +182,14 @@ class MemberIntegrationTests {
         String email = email();
         assertThat(post("/register", registration(email, false)).statusCode()).isEqualTo(202);
         var before = members.findByEmail(email).orElseThrow();
+        String beforeHash = credentials.findById(before.id()).orElseThrow().passwordHash();
         var duplicate = registration(email.toUpperCase(Locale.ROOT), true);
         duplicate.put("password", "a different very long password");
         assertThat(post("/register", duplicate).statusCode()).isEqualTo(202);
         var after = members.findByEmail(email).orElseThrow();
         assertThat(after.id()).isEqualTo(before.id());
-        assertThat(after.passwordHash()).isEqualTo(before.passwordHash());
+        assertThat(credentials.findById(after.id()).orElseThrow().passwordHash())
+                .isEqualTo(beforeHash);
         assertThat(after.investmentProfileConsent()).isFalse();
         assertThat(post("/email-verifications", Map.of("email", email())).statusCode())
                 .isEqualTo(202);
@@ -311,6 +321,15 @@ class MemberIntegrationTests {
                         .path("name")
                         .asText())
                 .isEqualTo("X-CSRF-TOKEN");
+    }
+
+    @Test
+    void memberIdentityCanExistWithoutAnEmailPasswordCredential() {
+        String email = email();
+        var member = new Member(UUID.randomUUID().toString(), email, "소셜 기반", false, java.time.Instant.now());
+        var saved = members.saveAndFlush(member);
+        assertThat(credentials.findById(saved.id())).isEmpty();
+        assertThat(credentials.findCredentialByEmail(email)).isEmpty();
     }
 
     private static String email() {

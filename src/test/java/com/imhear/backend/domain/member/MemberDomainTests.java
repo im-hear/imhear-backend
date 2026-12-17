@@ -19,7 +19,7 @@ class MemberDomainTests {
     @Test
     void verificationIsBoundToMemberGenerationExpiryAndOneUse() {
         Instant now = Instant.parse("2026-12-17T00:00:00Z");
-        var member = new Member("id", "test@example.com", "테스트", "hash", false, now);
+        var member = new Member("id", "test@example.com", "테스트", false, now);
         var token = new EmailVerification(
                 "token", member, "hash", member.issueVerification(), now.plusSeconds(900), "binding");
         assertThat(token.usable(member, now, "binding")).isTrue();
@@ -38,5 +38,18 @@ class MemberDomainTests {
         String first = VerificationTokens.create(), second = VerificationTokens.create();
         assertThat(first).matches("[A-Za-z0-9_-]{43}").isNotEqualTo(second);
         assertThat(VerificationTokens.hash(first)).matches("[a-f0-9]{64}").doesNotContain(first);
+    }
+
+    @Test
+    void canonicalRequestNamesAreValidatedAfterWhitespaceIsRemoved() {
+        var input = new com.imhear.backend.domain.member.dto.MemberRequests.Register(
+                " TEST@example.com ", "a sufficiently long password", "  가  ", true, true, false);
+        assertThat(input.email()).isEqualTo("TEST@example.com");
+        assertThat(input.password()).isEqualTo("a sufficiently long password");
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            assertThat(factory.getValidator().validate(input))
+                    .anySatisfy(violation ->
+                            assertThat(violation.getPropertyPath().toString()).isEqualTo("displayName"));
+        }
     }
 }

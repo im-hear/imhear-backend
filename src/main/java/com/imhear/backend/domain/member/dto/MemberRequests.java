@@ -12,6 +12,11 @@ public final class MemberRequests {
             @NotNull @AssertTrue Boolean termsAccepted,
             @NotNull @AssertTrue Boolean privacyAccepted,
             @NotNull Boolean investmentProfileConsent) {
+        public Register {
+            email = email == null ? null : email.strip();
+            displayName = displayName == null ? null : displayName.strip();
+        }
+
         @Override
         public String toString() {
             return "Register[redacted]";
@@ -19,6 +24,10 @@ public final class MemberRequests {
     }
 
     public record Login(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 128) String password) {
+        public Login {
+            email = email == null ? null : email.strip();
+        }
+
         @Override
         public String toString() {
             return "Login[redacted]";
@@ -26,6 +35,10 @@ public final class MemberRequests {
     }
 
     public record EmailRequest(@NotBlank @Email @Size(max = 254) String email) {
+        public EmailRequest {
+            email = email == null ? null : email.strip();
+        }
+
         @Override
         public String toString() {
             return "EmailRequest[redacted]";

@@ -7,8 +7,10 @@ import jakarta.servlet.http.*;
 import java.io.IOException;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.RedisSystemException;
+import org.springframework.data.redis.serializer.SerializationException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -26,9 +28,9 @@ public final class SessionFailureFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         try {
             chain.doFilter(request, response);
-        } catch (RedisConnectionFailureException | org.springframework.dao.QueryTimeoutException error) {
+        } catch (RedisConnectionFailureException | QueryTimeoutException error) {
             errors.write(MemberApiError.AUTH_SERVICE_UNAVAILABLE, error, request, response);
-        } catch (RedisSystemException | org.springframework.data.redis.serializer.SerializationException error) {
+        } catch (RedisSystemException | SerializationException error) {
             errors.write(ApiErrorCode.INTERNAL_ERROR, error, request, response);
         }
     }

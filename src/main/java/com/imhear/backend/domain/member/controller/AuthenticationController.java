@@ -4,6 +4,7 @@ import com.imhear.backend.domain.member.domain.*;
 import com.imhear.backend.domain.member.dto.*;
 import com.imhear.backend.domain.member.service.*;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.servlet.http.*;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -17,7 +18,7 @@ import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.web.bind.annotation.*;
 
-@io.swagger.v3.oas.annotations.security.SecurityRequirement(name = "csrf")
+@SecurityRequirement(name = "csrf")
 @RestController
 @RequestMapping("/api/v1/auth")
 @ConditionalOnProperty(name = "member.enabled", havingValue = "true")

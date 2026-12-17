@@ -4,20 +4,21 @@ import com.imhear.backend.domain.member.domain.*;
 import com.imhear.backend.domain.member.exception.MemberError;
 import com.imhear.backend.domain.member.repository.AuthRateLimiter;
 import com.imhear.backend.global.error.BusinessException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
-/** 시도 제한 → 입력 정규화 → 회원 사용 사례 순서를 모든 인증 진입점에 적용한다. */
+/** 인증 진입점마다 같은 이메일 정규화와 시도 제한 정책을 적용한다. */
 public class AuthenticationService {
     private final MemberService members;
     private final RegistrationService registrations;
     private final AuthRateLimiter limits;
-    private final org.springframework.security.crypto.password.PasswordEncoder passwords;
+    private final PasswordEncoder passwords;
     private final String dummyHash;
 
     public AuthenticationService(
             MemberService members,
             RegistrationService registrations,
             AuthRateLimiter limits,
-            org.springframework.security.crypto.password.PasswordEncoder passwords) {
+            PasswordEncoder passwords) {
         this.members = members;
         this.registrations = registrations;
         this.limits = limits;

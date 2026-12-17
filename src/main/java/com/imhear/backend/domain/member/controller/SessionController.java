@@ -2,6 +2,7 @@ package com.imhear.backend.domain.member.controller;
 
 import com.imhear.backend.domain.member.service.AuthenticationService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.servlet.http.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.*;
@@ -29,7 +30,7 @@ public class SessionController {
                 .body(new CsrfResponse(token.getHeaderName(), token.getToken()));
     }
 
-    @io.swagger.v3.oas.annotations.security.SecurityRequirement(name = "csrf")
+    @SecurityRequirement(name = "csrf")
     @PostMapping("/logout")
     @Operation(summary = "현재 세션 로그아웃")
     public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {

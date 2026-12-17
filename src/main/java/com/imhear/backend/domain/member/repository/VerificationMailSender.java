@@ -23,7 +23,7 @@ public class VerificationMailSender {
                 "ImHear 이메일 인증 코드입니다. 15분 안에 인증 화면에 입력해 주세요.\n\n" + delivery.token() + "\n\n요청하지 않았다면 이 메일을 무시해 주세요.");
         try {
             sender.send(mail);
-        } catch (MailException error) {
+        } catch (MailSendException | MailAuthenticationException error) {
             throw new BusinessException(MemberError.AUTH_SERVICE_UNAVAILABLE, error);
         }
     }

@@ -12,11 +12,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional("memberTransactionManager")
 public class MemberService {
     private final MemberRepository members;
+    private final EmailCredentialRepository credentials;
     private final EmailVerificationRepository verifications;
     private final Clock clock;
 
-    public MemberService(MemberRepository members, EmailVerificationRepository verifications, Clock clock) {
+    public MemberService(
+            MemberRepository members,
+            EmailVerificationRepository verifications,
+            EmailCredentialRepository credentials,
+            Clock clock) {
         this.members = members;
+        this.credentials = credentials;
         this.verifications = verifications;
         this.clock = clock;
     }
@@ -30,14 +36,10 @@ public class MemberService {
         if (members.findByEmail(email).isPresent()) {
             return Optional.empty();
         }
-        var member = new Member(
-                UUID.randomUUID().toString(),
-                email,
-                displayName,
-                passwordHash,
-                investmentProfileConsent,
-                clock.instant());
+        var member =
+                new Member(UUID.randomUUID().toString(), email, displayName, investmentProfileConsent, clock.instant());
         members.save(member);
+        credentials.save(new EmailCredential(member, passwordHash));
         return Optional.of(issue(member, bindingHash));
     }
 
@@ -47,7 +49,7 @@ public class MemberService {
             return Optional.empty();
         }
         var member = members.findLocked(existing.get()).orElseThrow();
-        if (member.status() != Member.Status.PENDING) {
+        if (member.status() != Member.Status.PENDING || !credentials.existsById(member.id())) {
             return Optional.empty();
         }
         return Optional.of(issue(member, bindingHash));
@@ -77,14 +79,13 @@ public class MemberService {
             throw new BusinessException(MemberError.EMAIL_VERIFICATION_INVALID);
         }
         verification.consume(clock.instant());
-        member.activate(clock.instant(), confirmedPasswordHash);
+        credentials.findById(member.id()).orElseThrow().confirmPassword(confirmedPasswordHash);
+        member.activate(clock.instant());
     }
 
     @Transactional(value = "memberTransactionManager", readOnly = true)
     public Optional<PasswordCredential> credential(String email) {
-        return members.findByEmail(email)
-                .map(member -> new PasswordCredential(
-                        member.id(), member.passwordHash(), member.status() == Member.Status.ACTIVE));
+        return credentials.findCredentialByEmail(email);
     }
 
     @Transactional(value = "memberTransactionManager", readOnly = true)
