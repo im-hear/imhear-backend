@@ -92,6 +92,8 @@ JDK 21과 Docker를 준비하고 tools/member-local.ps1 Start → Run을 실행�
 ./tools/member-local.ps1 Run -Mailpit
 # 자동 테스트: 별도 imhear_member_test / Redis DB·namespace 사용, 메일은 항상 Mailpit
 ./tools/member-local.ps1 Test
+# 프런트 실제 API 테스트 전용: 8081 / 테스트 DB / Redis 13 / Mailpit / 별도 제한 키
+./tools/member-local.ps1 RunE2e
 ```
 
 운영은 같은 HTTPS origin의 역방향 프록시 /api를 사용하고 MEMBER_COOKIE_SECURE=true,

@@ -1,4 +1,4 @@
-param([ValidateSet('Start', 'Test', 'Run')][string]$Action = 'Start', [switch]$Mailpit)
+param([ValidateSet('Start', 'Test', 'Run', 'RunE2e')][string]$Action = 'Start', [switch]$Mailpit)
 $ErrorActionPreference = 'Stop'
 $repoPath = Split-Path $PSScriptRoot -Parent
 Push-Location $repoPath
@@ -20,7 +20,7 @@ try {
             else { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
         }
     }
-    if ($Mailpit) {
+    if ($Mailpit -or $Action -eq 'RunE2e') {
         $env:MEMBER_MAIL_HOST = '127.0.0.1'
         $env:MEMBER_MAIL_PORT = '11035'
         $env:MEMBER_MAIL_USERNAME = ''
@@ -28,7 +28,7 @@ try {
         $env:MEMBER_MAIL_FROM = 'no-reply@imhear.local'
         $env:MEMBER_MAIL_STARTTLS = 'false'
     }
-    if ($Action -eq 'Start' -or $Action -eq 'Run') {
+    if ($Action -in @('Start', 'Run', 'RunE2e')) {
         $privateKeyPath = Join-Path $repoPath 'var/auth-keys/private.pem'
         $publicKeyPath = Join-Path $repoPath 'var/auth-keys/public.json'
         if (-not $env:MEMBER_JWT_PRIVATE_KEY_FILE -and -not $env:MEMBER_JWT_PUBLIC_JWKS_FILE) {
@@ -44,6 +44,27 @@ try {
             $env:MEMBER_JWT_PUBLIC_JWKS_FILE = $publicKeyPath
             $env:MEMBER_JWT_KEY_ID = 'local-active'
         }
+    }
+    if ($Action -eq 'RunE2e') {
+        # 가상 인증기의 계정·요청 제한은 일반 로컬 실행과 분리한다. 외부 SMTP를 사용하지 않는다.
+        $env:MYSQL_PWD = $memberRootPassword
+        try {
+            "CREATE DATABASE IF NOT EXISTS imhear_member_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL ON imhear_member_test.* TO 'imhear_member'@'%';" |
+                docker exec -i -e MYSQL_PWD imhear-auth-mysql-1 mysql -uroot
+            if ($LASTEXITCODE -ne 0) { throw '회원 E2E DB 준비 실패. Start 후 다시 실행하세요.' }
+        } finally { Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue }
+        $env:MEMBER_DB_URL = 'jdbc:mysql://127.0.0.1:13316/imhear_member_test'
+        $env:MEMBER_REDIS_DATABASE = '13'
+        $env:MEMBER_TOKEN_NAMESPACE = 'imhear:passkeys:e2e:tokens'
+        $env:MEMBER_PASSKEY_NAMESPACE = 'imhear:passkeys:e2e:journeys'
+        $env:MEMBER_RATE_LIMIT_NAMESPACE = "imhear:passkeys:e2e:limits:$([Guid]::NewGuid().ToString('N'))"
+        $env:MEMBER_PASSWORD_ENABLED = 'false'
+        $env:MEMBER_PASSKEYS_ENABLED = 'true'
+        $env:MEMBER_PASSKEY_RP_ID = 'localhost'
+        $env:MEMBER_PASSKEY_ORIGIN = 'http://localhost:5173'
+        $env:MEMBER_FRONTEND_URL = 'http://localhost:5173'
+        $env:MEMBER_COOKIE_SECURE = 'false'
+        $env:SERVER_PORT = '8081'
     }
     if ($Action -eq 'Start') {
         docker compose --env-file .env.auth.local -f compose.auth.yaml up -d --wait --wait-timeout 120
