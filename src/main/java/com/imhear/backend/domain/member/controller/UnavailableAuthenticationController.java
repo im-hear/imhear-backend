@@ -1,0 +1,20 @@
+package com.imhear.backend.domain.member.controller;
+
+import com.imhear.backend.domain.member.exception.MemberError;
+import com.imhear.backend.global.error.BusinessException;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@ConditionalOnProperty(name = "member.enabled", havingValue = "false", matchIfMissing = true)
+public class UnavailableAuthenticationController {
+    @PostMapping({
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/email-verifications",
+        "/api/v1/auth/email-verifications/confirm"
+    })
+    public void unavailable() {
+        throw new BusinessException(MemberError.AUTH_NOT_ENABLED);
+    }
+}

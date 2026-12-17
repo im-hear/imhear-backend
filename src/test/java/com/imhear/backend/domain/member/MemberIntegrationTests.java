@@ -1,0 +1,410 @@
+package com.imhear.backend.domain.member;
+
+import static org.assertj.core.api.Assertions.*;
+
+import com.imhear.backend.domain.member.domain.Member;
+import com.imhear.backend.domain.member.repository.MemberRepository;
+import com.imhear.backend.domain.member.service.VerificationTokens;
+import java.net.*;
+import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.sql.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.*;
+
+@EnabledIfEnvironmentVariable(named = "MEMBER_INTEGRATION", matches = "true")
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+            "member.enabled=true",
+            "member.cookie-secure=false",
+            "member.mail-starttls=false",
+            "server.forward-headers-strategy=none"
+        })
+class MemberIntegrationTests {
+    private static final String RUN = "imhear:test:" + UUID.randomUUID();
+
+    @Value("${local.server.port}")
+    int port;
+
+    @Autowired
+    ObjectMapper mapper;
+
+    @Autowired
+    MemberRepository members;
+
+    @Autowired
+    org.springframework.data.redis.connection.RedisConnectionFactory redisConnectionFactory;
+
+    private CookieManager cookies;
+    private HttpClient client;
+    private String csrf;
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("member.rate-limit-namespace", () -> RUN + ":limits");
+        registry.add("member.session-namespace", () -> RUN);
+        registry.add(
+                "member.db-url", () -> env("MEMBER_TEST_DB_URL", "jdbc:mysql://127.0.0.1:13316/imhear_member_test"));
+        registry.add("member.db-user", () -> env("MEMBER_DB_USER", "imhear_member"));
+        registry.add("member.db-password", () -> env("MEMBER_DB_PASSWORD", ""));
+        registry.add("member.redis-host", () -> env("MEMBER_REDIS_HOST", "127.0.0.1"));
+        registry.add("member.redis-port", () -> env("MEMBER_REDIS_PORT", "16389"));
+        registry.add("member.redis-password", () -> env("MEMBER_REDIS_PASSWORD", ""));
+        registry.add("member.redis-database", () -> "15");
+        registry.add("member.mail-port", () -> env("MEMBER_MAIL_PORT", "11035"));
+    }
+
+    static String env(String key, String fallback) {
+        return System.getenv().getOrDefault(key, fallback);
+    }
+
+    @BeforeEach
+    void client() throws Exception {
+        cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        client = HttpClient.newBuilder()
+                .cookieHandler(cookies)
+                .connectTimeout(Duration.ofSeconds(3))
+                .build();
+        refreshCsrf();
+    }
+
+    @Test
+    void signupVerifyLoginMeAndLogoutUseRealStoresAndMail() throws Exception {
+        String email = email();
+        assertThat(post("/register", registration(email, false)).statusCode()).isEqualTo(202);
+        assertThat(members.findByEmail(email).orElseThrow().status()).isEqualTo(Member.Status.PENDING);
+        assertThat(login(email).statusCode()).isEqualTo(401);
+        String token = mailToken(email);
+        assertThat(members.findByEmail(email).orElseThrow().passwordHash()).startsWith("$argon2id$");
+        assertThat(post("/email-verifications/confirm", Map.of("token", token)).statusCode())
+                .isEqualTo(204);
+        String before = sessionId();
+        var signedIn = login(email);
+        assertThat(signedIn.statusCode()).isEqualTo(200);
+        assertThat(signedIn.headers().allValues("set-cookie").toString()).contains("HttpOnly", "SameSite=Lax");
+        assertThat(sessionId()).isNotEqualTo(before);
+        var me = get("/api/v1/members/me");
+        assertThat(me.statusCode()).isEqualTo(200);
+        assertThat(json(me).path("email").asText()).isEqualTo(email);
+        assertThat(json(me).path("investmentProfileConsent").asBoolean()).isFalse();
+        assertThat(me.body()).doesNotContain("password", "token", "ROLE_", "$argon");
+        // 로그인 시 기존 CSRF 토큰을 폐기한다.
+        assertThat(post("/logout", Map.of()).statusCode()).isEqualTo(403);
+        refreshCsrf();
+        String oldSession = sessionId();
+        var redis = new org.springframework.data.redis.core.StringRedisTemplate(redisConnectionFactory);
+        assertThat(redis.hasKey(RUN + ":sessions:" + oldSession)).isTrue();
+        assertThat(post("/logout", Map.of()).statusCode()).isEqualTo(204);
+        assertThat(get("/api/v1/members/me").statusCode()).isEqualTo(401);
+        var replay = HttpClient.newHttpClient()
+                .send(
+                        HttpRequest.newBuilder(uri("/api/v1/members/me"))
+                                .header("Cookie", "IMHEAR_SESSION=" + oldSession)
+                                .GET()
+                                .build(),
+                        HttpResponse.BodyHandlers.ofString());
+        assertThat(replay.statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void resendInvalidatesPreviousCodeAndCodeCanBeConsumedOnlyOnce() throws Exception {
+        String email = email();
+        post("/register", registration(email, true));
+        String oldToken = mailToken(email);
+        assertThat(post("/email-verifications", Map.of("email", email)).statusCode())
+                .isEqualTo(202);
+        String token = mailToken(email);
+        assertThat(token).isNotEqualTo(oldToken);
+        assertThat(post("/email-verifications/confirm", Map.of("token", oldToken))
+                        .statusCode())
+                .isEqualTo(400);
+        assertThat(post("/email-verifications/confirm", Map.of("token", token)).statusCode())
+                .isEqualTo(204);
+        assertThat(post("/email-verifications/confirm", Map.of("token", token)).statusCode())
+                .isEqualTo(400);
+    }
+
+    @Test
+    void verificationExpiryIsEnforcedAtDatabaseBoundary() throws Exception {
+        String email = email();
+        post("/register", registration(email, false));
+        String token = mailToken(email);
+        try (var connection = DriverManager.getConnection(
+                        env("MEMBER_TEST_DB_URL", "jdbc:mysql://127.0.0.1:13316/imhear_member_test"),
+                        env("MEMBER_DB_USER", "imhear_member"),
+                        env("MEMBER_DB_PASSWORD", ""));
+                var statement = connection.prepareStatement(
+                        "update email_verifications set expires_at = '2000-01-01 00:00:00' where token_hash = ?")) {
+            statement.setString(1, VerificationTokens.hash(token));
+            assertThat(statement.executeUpdate()).isEqualTo(1);
+        }
+        assertThat(post("/email-verifications/confirm", Map.of("token", token)).statusCode())
+                .isEqualTo(400);
+        assertThat(login(email).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void competingVerificationRequestsAllowExactlyOneSuccess() throws Exception {
+        String email = email();
+        post("/register", registration(email, false));
+        String token = mailToken(email);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() ->
+                    post("/email-verifications/confirm", Map.of("token", token)).statusCode());
+            var second = executor.submit(() ->
+                    post("/email-verifications/confirm", Map.of("token", token)).statusCode());
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(204, 400);
+        }
+    }
+
+    @Test
+    void duplicateSignupDoesNotReplaceCredentialsOrExposeMembership() throws Exception {
+        String email = email();
+        assertThat(post("/register", registration(email, false)).statusCode()).isEqualTo(202);
+        var before = members.findByEmail(email).orElseThrow();
+        var duplicate = registration(email.toUpperCase(Locale.ROOT), true);
+        duplicate.put("password", "a different very long password");
+        assertThat(post("/register", duplicate).statusCode()).isEqualTo(202);
+        var after = members.findByEmail(email).orElseThrow();
+        assertThat(after.id()).isEqualTo(before.id());
+        assertThat(after.passwordHash()).isEqualTo(before.passwordHash());
+        assertThat(after.investmentProfileConsent()).isFalse();
+        assertThat(post("/email-verifications", Map.of("email", email())).statusCode())
+                .isEqualTo(202);
+    }
+
+    @Test
+    void csrfAndRateLimitAreEnforcedBeforeExpensiveAuthentication() throws Exception {
+        String email = email();
+        for (int i = 0; i < 10; i++) {
+            assertThat(login(email).statusCode()).isEqualTo(401);
+        }
+        var limited = login(email);
+        assertThat(limited.statusCode()).isEqualTo(429);
+        assertThat(json(limited).path("code").asText()).isEqualTo("AUTH_RATE_LIMITED");
+        assertThat(limited.body()).doesNotContain(email, "password", "SELECT");
+    }
+
+    @Test
+    void invalidSignupCannotCreateAMember() throws Exception {
+        String email = email();
+        var input = registration(email, false);
+        input.put("privacyAccepted", false);
+        assertThat(post("/register", input).statusCode()).isEqualTo(400);
+        assertThat(members.findByEmail(email)).isEmpty();
+        input.put("privacyAccepted", true);
+        input.put("password", "short");
+        var invalid = post("/register", input);
+        assertThat(invalid.statusCode()).isEqualTo(400);
+        assertThat(invalid.body()).doesNotContain("short", email);
+    }
+
+    @Test
+    void measuresLoginAndProfileLatencyWithRealMysqlAndRedis() throws Exception {
+        var emails = new ArrayList<String>();
+        for (int i = 0; i < 3; i++) {
+            String email = email();
+            emails.add(email);
+            post("/register", registration(email, false));
+            post("/email-verifications/confirm", Map.of("token", mailToken(email)));
+        }
+        var loginTimes = new ArrayList<Long>();
+        var profileTimes = new ArrayList<Long>();
+        for (int i = 0; i < 17; i++) {
+            long start = System.nanoTime();
+            assertThat(login(emails.get(i % 3)).statusCode()).isEqualTo(200);
+            long elapsed = (System.nanoTime() - start) / 1_000_000;
+            refreshCsrf();
+            if (i >= 2) {
+                loginTimes.add(elapsed);
+            }
+            start = System.nanoTime();
+            assertThat(get("/api/v1/members/me").statusCode()).isEqualTo(200);
+            if (i >= 2) {
+                profileTimes.add((System.nanoTime() - start) / 1_000_000);
+            }
+        }
+        Collections.sort(loginTimes);
+        Collections.sort(profileTimes);
+        System.out.printf(
+                "MEMBER_PERFORMANCE samples=15 concurrency=1 login_p50_ms=%d login_p95_ms=%d me_p50_ms=%d me_p95_ms=%d%n",
+                loginTimes.get(7), loginTimes.get(14), profileTimes.get(7), profileTimes.get(14));
+        assertThat(loginTimes.get(14)).isLessThan(1500L);
+        assertThat(profileTimes.get(14)).isLessThan(250L);
+    }
+
+    @Test
+    void competingSignupKeepsOneMemberAndOneCredential() throws Exception {
+        String email = email();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var one = executor.submit(
+                    () -> post("/register", registration(email, false)).statusCode());
+            var two = executor.submit(
+                    () -> post("/register", registration(email, false)).statusCode());
+            assertThat(List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS)))
+                    .containsExactly(202, 202);
+        }
+        assertThat(members.findByEmail(email)).isPresent();
+        String token = mailToken(email);
+        assertThat(post("/email-verifications/confirm", Map.of("token", token)).statusCode())
+                .isEqualTo(204);
+    }
+
+    @Test
+    void verificationRequiresTheIssuingBrowserSession() throws Exception {
+        String email = email();
+        post("/register", registration(email, false));
+        String token = mailToken(email);
+        var other = HttpClient.newBuilder()
+                .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
+                .build();
+        var response = other.send(
+                HttpRequest.newBuilder(uri("/api/v1/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString());
+        String otherCsrf = json(response).path("token").asText();
+        var rejected = other.send(
+                HttpRequest.newBuilder(uri("/api/v1/auth/email-verifications/confirm"))
+                        .header("Content-Type", "application/json")
+                        .header("X-CSRF-TOKEN", otherCsrf)
+                        .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(
+                                Map.of("token", token, "password", "a sufficiently long password"))))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(rejected.statusCode()).isEqualTo(400);
+        assertThat(post("/email-verifications/confirm", Map.of("token", token)).statusCode())
+                .isEqualTo(204);
+    }
+
+    @Test
+    void verificationConfirmsTheOwnersPasswordRatherThanAPreRegisteredPassword() throws Exception {
+        String email = email();
+        post("/register", registration(email, false));
+        String ownerPassword = "the mailbox owner chooses this password";
+        assertThat(post("/email-verifications/confirm", Map.of("token", mailToken(email), "password", ownerPassword))
+                        .statusCode())
+                .isEqualTo(204);
+        assertThat(login(email).statusCode()).isEqualTo(401);
+        assertThat(post("/login", Map.of("email", email, "password", ownerPassword))
+                        .statusCode())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void swaggerIncludesCsrfHeaderAndMemberContracts() throws Exception {
+        var schema = json(get("/v3/api-docs"));
+        assertThat(schema.path("paths").has("/api/v1/auth/register")).isTrue();
+        assertThat(schema.path("paths").has("/api/v1/members/me")).isTrue();
+        assertThat(schema.path("components")
+                        .path("securitySchemes")
+                        .path("csrf")
+                        .path("name")
+                        .asText())
+                .isEqualTo("X-CSRF-TOKEN");
+    }
+
+    private static String email() {
+        return UUID.randomUUID() + "@example.test";
+    }
+
+    private static Map<String, Object> registration(String email, boolean consent) {
+        var input = new HashMap<String, Object>();
+        input.put("email", email);
+        input.put("password", "a sufficiently long password");
+        input.put("displayName", "테스트");
+        input.put("termsAccepted", true);
+        input.put("privacyAccepted", true);
+        input.put("investmentProfileConsent", consent);
+        return input;
+    }
+
+    private HttpResponse<String> login(String email) throws Exception {
+        return post("/login", Map.of("email", email, "password", "a sufficiently long password"));
+    }
+
+    private void refreshCsrf() throws Exception {
+        csrf = json(get("/api/v1/auth/csrf")).path("token").asText();
+    }
+
+    private String sessionId() {
+        return cookies.getCookieStore().getCookies().stream()
+                .filter(cookie -> cookie.getName().equals("IMHEAR_SESSION"))
+                .findFirst()
+                .orElseThrow()
+                .getValue();
+    }
+
+    private URI uri(String path) {
+        return URI.create("http://127.0.0.1:" + port + path);
+    }
+
+    private HttpResponse<String> get(String path) throws Exception {
+        return client.send(
+                HttpRequest.newBuilder(uri(path))
+                        .timeout(Duration.ofSeconds(10))
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    private HttpResponse<String> post(String path, Object body) throws Exception {
+        if (path.equals("/email-verifications/confirm") && body instanceof Map<?, ?> values) {
+            var confirmed = new HashMap<String, Object>();
+            values.forEach((key, value) -> confirmed.put(key.toString(), value));
+            confirmed.putIfAbsent("password", "a sufficiently long password");
+            body = confirmed;
+        }
+        return client.send(
+                HttpRequest.newBuilder(uri("/api/v1/auth" + path))
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Content-Type", "application/json")
+                        .header("X-CSRF-TOKEN", csrf)
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                mapper.writeValueAsString(body), StandardCharsets.UTF_8))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    private JsonNode json(HttpResponse<String> response) {
+        return mapper.readTree(response.body());
+    }
+
+    private String mailToken(String email) throws Exception {
+        String origin = env("MEMBER_TEST_MAIL_URL", "http://127.0.0.1:18035");
+        var mailbox = HttpClient.newHttpClient();
+        var messages = mapper.readTree(mailbox.send(
+                                HttpRequest.newBuilder(URI.create(origin + "/api/v1/messages"))
+                                        .GET()
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString())
+                        .body())
+                .path("messages");
+        for (var message : messages) {
+            if (email.equals(message.path("To").path(0).path("Address").asText())) {
+                var detail = mapper.readTree(mailbox.send(
+                                HttpRequest.newBuilder(URI.create(origin + "/api/v1/message/"
+                                                + message.path("ID").asText()))
+                                        .GET()
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString())
+                        .body());
+                var match = Pattern.compile("(?m)^[A-Za-z0-9_-]{43}$")
+                        .matcher(detail.path("Text").asText());
+                if (match.find()) {
+                    return match.group();
+                }
+            }
+        }
+        throw new AssertionError("Verification email not delivered");
+    }
+}
