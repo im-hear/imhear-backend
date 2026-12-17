@@ -1,0 +1,28 @@
+name: imhear-auth
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: imhear_member
+      MYSQL_USER: imhear_member
+      MYSQL_PASSWORD: ${MEMBER_DB_PASSWORD:?Set MEMBER_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MEMBER_MYSQL_ROOT_PASSWORD:?Set MEMBER_MYSQL_ROOT_PASSWORD}
+    ports: ["127.0.0.1:13316:3306"]
+    volumes: ["member-mysql:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--requirepass", "${MEMBER_REDIS_PASSWORD:?Set MEMBER_REDIS_PASSWORD}"]
+    ports: ["127.0.0.1:16389:6379"]
+    restart: unless-stopped
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports: ["127.0.0.1:11035:1025", "127.0.0.1:18035:8025"]
+    restart: unless-stopped
+volumes:
+  member-mysql:

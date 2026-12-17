@@ -53,8 +53,40 @@ jobs:
             echo "DOCUMENTS_TEST_READER_USER=documents_reader"
             echo "DOCUMENTS_TEST_READER_PASSWORD=$reader_password"
           } >> "$GITHUB_ENV"
+      - name: Prepare isolated member MySQL Redis and mail
+        shell: bash
+        run: |
+          owner_password=$(openssl rand -hex 24)
+          member_password=$(openssl rand -hex 24)
+          redis_password=$(openssl rand -hex 24)
+          echo "::add-mask::$owner_password"
+          echo "::add-mask::$member_password"
+          echo "::add-mask::$redis_password"
+          export MYSQL_ROOT_PASSWORD="$owner_password" MYSQL_PASSWORD="$member_password"
+          docker run -d --name imhear-member-ci -e MYSQL_ROOT_PASSWORD -e MYSQL_PASSWORD \
+            -e MYSQL_DATABASE=imhear_member_test -e MYSQL_USER=imhear_member \
+            -p 127.0.0.1:13316:3306 mysql:8.4
+          docker run -d --name imhear-member-redis-ci -p 127.0.0.1:16389:6379 \
+            redis:7.2-alpine redis-server --requirepass "$redis_password"
+          docker run -d --name imhear-member-mail-ci -p 127.0.0.1:11035:1025 \
+            -p 127.0.0.1:18035:8025 axllent/mailpit:v1.34.1
+          ready=false
+          for attempt in {1..60}; do
+            if docker exec imhear-member-ci mysqladmin ping -h 127.0.0.1 --silent; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+          {
+            echo "MEMBER_INTEGRATION=true"
+            echo "MEMBER_DB_PASSWORD=$member_password"
+            echo "MEMBER_REDIS_PASSWORD=$redis_password"
+            echo "MEMBER_MAIL_PORT=11035"
+          } >> "$GITHUB_ENV"
       - run: ./mvnw -B -ntp verify
       - run: docker build -t imhear-backend:ci .
       - name: Remove isolated test database
         if: always()
-        run: docker rm -f imhear-documents-ci || true
+        run: docker rm -f imhear-documents-ci imhear-member-ci imhear-member-redis-ci imhear-member-mail-ci || true

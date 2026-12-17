@@ -114,3 +114,7 @@ GitHub Actions는 설정만 추가했으며 원격 실행 결과는 아직 없�
 Maven Wrapper 설치 파일을 받지 못하면 컴파일·테스트가 시작되지 않습니다.
 CI와 Docker는 설치 단계만 최대3회 확인하고, 실제 verify는 한 번 실행합니다.
 [원인 확인·재시도 정책·검증](docs/troubleshooting/maven-wrapper-download.md)을 참고하세요.
+
+## 이메일 회원 인증
+
+이메일 가입·인증·로그인·Redis 세션 기반 회원 API는 [회원 인증 계약](docs/member-auth.md)을 확인하세요. 전용 로컬 인프라는 tools/member-local.ps1 Start, 실제 인프라 테스트는 Test, 서버는 Run으로 실행합니다. JDK 21이 필요합니다.
