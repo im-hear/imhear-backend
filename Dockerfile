@@ -4,6 +4,7 @@ COPY .mvn .mvn
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw && sh .mvn/bootstrap-maven.sh
 COPY src src
+COPY tools/GenerateMemberJwtKeys.java tools/GenerateMemberJwtKeys.java
 RUN ./mvnw -B -ntp verify
 FROM eclipse-temurin:21-jre
 WORKDIR /app

@@ -31,6 +31,10 @@
 
 [오류 처리 품질 계약](CONSTRAINTS.md)을 먼저 읽는다. 업무 계층은 HTTP 없는 BusinessErrorCode/BusinessException을 사용하고 API 계층은 ApiProblemCatalog Bean을 등록해 중앙 처리기에 연결한다. 기본 경로에 도메인별 Advice를 반복 생성하지 않는다. 입력 검증은 실제 Jakarta provider로 확인하고, 안전한 fieldErrors·반환값 검증 500·DB 분류 회귀 검사를 추가한다. 상세 연결 방식은 [공통 예외처리 사용법](docs/engineering/backend-exceptions.md)을 따른다. JDK 21의 Maven verify가 구조 검사까지 통과한 결과를 PR에 남긴다.
 
+## 회원 인증 변경
+
+[회원 인증 API·토큰 관리](docs/member-auth.md)를 단일 계약으로 따른다. Access JWT + 회전형 Refresh 쿠키와 Redis 폐기 상태를 사용하며 Servlet 세션 인증을 재도입하지 않는다. 서명 알고리즘·kid/issuer/audience/type·TTL·회전 재사용·로그아웃 즉시 폐기를 확인한다. 토큰/키를 로그·URL·클라이언트 영구 저장소·Git·Docker 컨텍스트에 넣지 않는다. 로컬 키는 명시적 도구에서만 생성하고 운영 키는 secret 파일로 주입한다. 계약 변경 시 OpenAPI·실제 HTTP/Redis 검사·기존 예외처리 회귀를 함께 갱신한다.
+
 ## 반드시 지킬 경계
 
 - 승인·체결·잔고·원장의 최종 책임은 Spring이다. 사용자 소유권·초안 상태·시세 유효성·가용 잔고를 쓰기 시점에 검증한다.

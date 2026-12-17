@@ -145,7 +145,13 @@ class DocumentApiTests {
 
     @Test
     void routingFailuresKeepTheirHttpStatusAndProblemContract() throws Exception {
-        mvc.perform(post("/api/v1/news").param("symbol", "005930"))
+        mvc.perform(
+                        post("/api/v1/news")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.csrf())
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract"))
+                                .param("symbol", "005930"))
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(jsonPath("code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("traceId").exists())

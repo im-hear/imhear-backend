@@ -116,7 +116,13 @@ class CompanyApiIntegrationTests {
         mvc.perform(get("/api/v1/companies").param("query", " "))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("fieldErrors[0].field").value("query"));
-        mvc.perform(post("/api/v1/companies").param("query", "삼성"))
+        mvc.perform(
+                        post("/api/v1/companies")
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.csrf())
+                                .with(org.springframework.security.test.web.servlet.request
+                                        .SecurityMockMvcRequestPostProcessors.user("mvc-contract"))
+                                .param("query", "삼성"))
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(jsonPath("code").value("INVALID_REQUEST"));
         mvc.perform(get("/v3/api-docs"))
