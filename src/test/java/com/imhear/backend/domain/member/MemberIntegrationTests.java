@@ -3,9 +3,9 @@ package com.imhear.backend.domain.member;
 import static org.assertj.core.api.Assertions.*;
 
 import com.imhear.backend.domain.member.domain.Member;
+import com.imhear.backend.domain.member.domain.VerificationTokens;
 import com.imhear.backend.domain.member.repository.EmailCredentialRepository;
 import com.imhear.backend.domain.member.repository.MemberRepository;
-import com.imhear.backend.domain.member.service.VerificationTokens;
 import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;

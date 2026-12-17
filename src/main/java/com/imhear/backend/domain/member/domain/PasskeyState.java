@@ -16,6 +16,7 @@ public record PasskeyState(
         FLOW_RECOVER,
         REGISTER_SIGNUP,
         REGISTER_RECOVER,
+        RECOVERY_CODES,
         LOGIN
     }
 

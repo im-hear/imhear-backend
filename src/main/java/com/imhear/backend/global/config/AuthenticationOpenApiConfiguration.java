@@ -20,13 +20,17 @@ public class AuthenticationOpenApiConfiguration {
     OpenApiCustomizer tokenSecurityRequirements() {
         return api -> {
             var paths = api.getPaths();
-            var logoutAll = paths == null ? null : paths.get("/api/v1/auth/logout-all");
-            if (logoutAll != null && logoutAll.getPost() != null) {
-                // OpenAPI의 security 배열은 OR다. 같은 객체에 넣어 Bearer와 CSRF의 AND를 표현한다.
-                logoutAll
-                        .getPost()
-                        .setSecurity(List.of(
-                                new SecurityRequirement().addList("accessToken").addList("csrf")));
+            for (String path : List.of(
+                    "/api/v1/auth/logout-all",
+                    "/api/v1/members/security/recovery-codes/options",
+                    "/api/v1/members/security/recovery-codes/confirm")) {
+                var operation = paths == null ? null : paths.get(path);
+                if (operation != null && operation.getPost() != null)
+                    operation
+                            .getPost()
+                            .setSecurity(List.of(new SecurityRequirement()
+                                    .addList("accessToken")
+                                    .addList("csrf")));
             }
         };
     }

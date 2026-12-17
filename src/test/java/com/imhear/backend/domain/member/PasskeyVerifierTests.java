@@ -3,8 +3,8 @@ package com.imhear.backend.domain.member;
 import static org.assertj.core.api.Assertions.*;
 
 import com.imhear.backend.domain.member.config.PasskeySettings;
+import com.imhear.backend.domain.member.domain.VerificationTokens;
 import com.imhear.backend.domain.member.repository.PasskeyVerifier;
-import com.imhear.backend.domain.member.service.VerificationTokens;
 import com.imhear.backend.global.error.BusinessException;
 import fixtures.auth.PasskeyDevice;
 import java.util.UUID;

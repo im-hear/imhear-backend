@@ -72,13 +72,20 @@ public class PasskeyVerifier {
     }
 
     public String authenticate(String response, String challenge, String stored, String memberId) {
+        return authenticate(response, challenge, stored, memberId, true);
+    }
+
+    public String authenticate(
+            String response, String challenge, String stored, String memberId, boolean discoverable) {
         // DB에 보관한 레코드의 역직렬화 오류는 사용자 인증 오류로 숨기지 않는다.
         var record = unpack(stored);
         try {
             var data = manager.verifyAuthenticationResponseJSON(
                     response, new AuthenticationParameters(server(challenge), record, null, true, true));
-            if (data.getUserHandle() == null
-                    || !MessageDigest.isEqual(data.getUserHandle(), memberId.getBytes(StandardCharsets.UTF_8))) {
+            if ((discoverable && data.getUserHandle() == null)
+                    || (data.getUserHandle() != null
+                            && !MessageDigest.isEqual(
+                                    data.getUserHandle(), memberId.getBytes(StandardCharsets.UTF_8)))) {
                 throw new BusinessException(MemberError.PASSKEY_VERIFICATION_FAILED);
             }
             record.setCounter(data.getAuthenticatorData().getSignCount());
@@ -102,7 +109,7 @@ public class PasskeyVerifier {
     private String pack(CredentialRecordImpl record) {
         var data = new AttestedCredentialDataConverter(converter).convert(record.getAttestedCredentialData());
         return converter
-                .getJsonConverter()
+                .getJsonMapper()
                 .writeValueAsString(new StoredCredential(
                         1,
                         Base64.getUrlEncoder().withoutPadding().encodeToString(data),
@@ -113,7 +120,7 @@ public class PasskeyVerifier {
     }
 
     private CredentialRecordImpl unpack(String value) {
-        var stored = converter.getJsonConverter().readValue(value, StoredCredential.class);
+        var stored = converter.getJsonMapper().readValue(value, StoredCredential.class);
         if (stored.version() != 1 || stored.counter() < 0 || stored.counter() > 0xffffffffL)
             throw new IllegalStateException("Unsupported stored passkey record");
         var attested = new AttestedCredentialDataConverter(converter)

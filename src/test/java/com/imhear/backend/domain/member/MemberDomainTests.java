@@ -3,7 +3,7 @@ package com.imhear.backend.domain.member;
 import static org.assertj.core.api.Assertions.*;
 
 import com.imhear.backend.domain.member.domain.*;
-import com.imhear.backend.domain.member.service.VerificationTokens;
+import com.imhear.backend.domain.member.domain.VerificationTokens;
 import java.time.*;
 import org.junit.jupiter.api.Test;
 

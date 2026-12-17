@@ -1,4 +1,4 @@
-package com.imhear.backend.domain.member.service;
+package com.imhear.backend.domain.member.domain;
 
 import java.nio.charset.StandardCharsets;
 import java.security.*;

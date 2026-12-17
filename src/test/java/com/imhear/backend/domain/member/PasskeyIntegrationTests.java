@@ -253,6 +253,68 @@ class PasskeyIntegrationTests {
                 .isEqualTo(400);
     }
 
+    @Test
+    void codeReissueRequiresBearerAndFreshProofAndInvalidatesOldCodesAndSessions() throws Exception {
+        var device = new PasskeyDevice();
+        var enrolled = signup(email(), device);
+        String memberId =
+                enrolled.path("authentication").path("member").path("id").asText();
+        String previousCode = enrolled.path("recoveryCodes").path(0).asText();
+        String previousAccess = access;
+        access = null;
+        assertThat(post("/api/v1/members/security/recovery-codes/options", Map.of())
+                        .statusCode())
+                .isEqualTo(401);
+        access = previousAccess;
+        var options = body(post("/api/v1/members/security/recovery-codes/options", Map.of()));
+        assertThat(options.path("publicKey").path("allowCredentials").size()).isEqualTo(1);
+        var result = post(
+                "/api/v1/members/security/recovery-codes/confirm",
+                finish(
+                        options,
+                        device.assertion(
+                                options.path("publicKey").path("challenge").asText(), ORIGIN, memberId, 1, true)));
+        assertThat(result.statusCode()).isEqualTo(200);
+        assertThat(body(result).path("recoveryCodes").size()).isEqualTo(8);
+        assertThat(get("/api/v1/members/me", previousAccess).statusCode()).isEqualTo(401);
+        assertThat(codes.findById(com.imhear.backend.domain.member.domain.VerificationTokens.hash(
+                        "recovery:" + memberId + ":" + previousCode.replace("-", ""))))
+                .isEmpty();
+        var security = body(get("/v3/api-docs", null))
+                .path("paths")
+                .path("/api/v1/members/security/recovery-codes/confirm")
+                .path("post")
+                .path("security");
+        assertThat(security.size()).isEqualTo(1);
+        assertThat(security.path(0).has("accessToken")).isTrue();
+        assertThat(security.path(0).has("csrf")).isTrue();
+    }
+
+    @Test
+    void expiredChallengesCannotAuthenticate() throws Exception {
+        var options = body(post("/api/v1/auth/passkeys/login/options", Map.of()));
+        String ceremony = options.path("ceremonyId").asText();
+        var redis = new StringRedisTemplate(redisFactory);
+        redis.expire(
+                RUN + ":{journeys}:ceremony:"
+                        + com.imhear.backend.domain.member.domain.VerificationTokens.hash(ceremony),
+                Duration.ZERO);
+        assertThat(post("/api/v1/auth/passkeys/login", Map.of("ceremonyId", ceremony, "credential", Map.of()))
+                        .statusCode())
+                .isEqualTo(400);
+    }
+
+    @Test
+    void unknownRecoveryEmailHasTheSameConfirmationFlowWithoutCreatingAnAccount() throws Exception {
+        String email = email();
+        mail(email, "RECOVER");
+        confirm(email);
+        assertThat(post("/api/v1/auth/passkeys/recover/options", Map.of("recoveryCode", "0".repeat(32)))
+                        .statusCode())
+                .isEqualTo(400);
+        assertThat(members.findByEmail(email)).isEmpty();
+    }
+
     private JsonNode signup(String email, PasskeyDevice device) throws Exception {
         mail(email, "SIGNUP");
         confirm(email);
@@ -307,12 +369,13 @@ class PasskeyIntegrationTests {
 
     private HttpResponse<String> post(String path, Object value) throws Exception {
         String csrf = body(get("/api/v1/auth/csrf", null)).path("token").asText();
+        var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .header("X-CSRF-TOKEN", csrf);
+        if (path.startsWith("/api/v1/members/") && access != null) builder.header("Authorization", "Bearer " + access);
         return client.send(
-                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                        .timeout(Duration.ofSeconds(10))
-                        .header("Content-Type", "application/json")
-                        .header("X-CSRF-TOKEN", csrf)
-                        .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(value)))
+                builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(value)))
                         .build(),
                 HttpResponse.BodyHandlers.ofString());
     }

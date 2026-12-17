@@ -43,10 +43,7 @@ public class PasskeyService {
             throw new BusinessException(MemberError.MEMBER_INPUT_INVALID, error);
         }
         limits.check(recovery ? "recovery-mail" : "signup-mail", address, email);
-        if (recovery
-                && accounts.byEmail(email)
-                        .filter(member -> member.status() == Member.Status.ACTIVE)
-                        .isEmpty()) return;
+        // 가입 여부에 따른 응답·메일 전송 시간 차이를 만들지 않는다. 복구 권한은 두 증거로 별도 확인한다.
         String secret = VerificationTokens.create();
         states.mail(secret, new PasskeyState(recovery ? MAIL_RECOVER : MAIL_SIGNUP, email, "", "", "", "", false, ""));
         mail.confirmation(email, secret, recovery);
@@ -165,7 +162,18 @@ public class PasskeyService {
             throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
         var credential = verifier.register(response, state.challenge());
         states.consume("flow", secret, "");
-        return accounts.enroll(state, credential, previousRefresh);
+        try {
+            return accounts.enroll(state, credential, previousRefresh);
+        } catch (org.springframework.dao.DataIntegrityViolationException error) {
+            Throwable cause = error;
+            for (int depth = 0; cause != null && depth < 16; depth++, cause = cause.getCause()) {
+                if (cause instanceof org.hibernate.exception.ConstraintViolationException constraint
+                        && ("uk_member_email".equalsIgnoreCase(constraint.getConstraintName())
+                                || "members.uk_member_email".equalsIgnoreCase(constraint.getConstraintName())))
+                    throw new BusinessException(MemberError.ACCOUNT_ALREADY_REGISTERED, error);
+            }
+            throw error;
+        }
     }
 
     public PasskeyResponses.Options loginOptions(String browser, String address) {
@@ -197,5 +205,40 @@ public class PasskeyService {
         var state = states.consume("ceremony", ceremony, VerificationTokens.hash(browser));
         if (state.kind() != LOGIN) throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
         return accounts.authenticate(response, state.challenge(), previousRefresh);
+    }
+
+    public PasskeyResponses.Options recoveryCodeOptions(String memberId, String browser, String address) {
+        limits.check("verify", address, null);
+        String id = VerificationTokens.create(), challenge = VerificationTokens.create();
+        var choices = accounts.credentialChoices(memberId);
+        if (choices.isEmpty()) throw new BusinessException(MemberError.PASSKEY_VERIFICATION_FAILED);
+        states.put(
+                "ceremony",
+                id,
+                new PasskeyState(
+                        RECOVERY_CODES, "", memberId, VerificationTokens.hash(browser), challenge, "", false, ""),
+                Duration.ofMinutes(3));
+        return new PasskeyResponses.Options(
+                id,
+                Map.of(
+                        "challenge",
+                        challenge,
+                        "rpId",
+                        settings.rpId(),
+                        "timeout",
+                        60000,
+                        "allowCredentials",
+                        choices,
+                        "userVerification",
+                        "required"));
+    }
+
+    public PasskeyResponses.Enrolled renewCodes(
+            String memberId, String browser, String ceremony, String response, String previousRefresh, String address) {
+        limits.check("verify", address, null);
+        var state = states.consume("ceremony", ceremony, VerificationTokens.hash(browser));
+        if (state.kind() != RECOVERY_CODES || !memberId.equals(state.memberId()))
+            throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
+        return accounts.renewCodes(memberId, response, state.challenge(), previousRefresh);
     }
 }

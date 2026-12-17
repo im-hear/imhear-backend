@@ -2,8 +2,8 @@ package com.imhear.backend.domain.member.repository;
 
 import com.imhear.backend.domain.member.config.PasskeySettings;
 import com.imhear.backend.domain.member.domain.PasskeyState;
+import com.imhear.backend.domain.member.domain.VerificationTokens;
 import com.imhear.backend.domain.member.exception.MemberError;
-import com.imhear.backend.domain.member.service.VerificationTokens;
 import com.imhear.backend.global.error.BusinessException;
 import java.time.Duration;
 import java.util.List;

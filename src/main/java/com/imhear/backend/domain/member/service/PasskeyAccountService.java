@@ -86,6 +86,10 @@ public class PasskeyAccountService {
         if (credentials.existsById(verified.id())) throw new BusinessException(MemberError.PASSKEY_ALREADY_REGISTERED);
         passwords.deleteById(member.id());
         credentials.saveAndFlush(new PasskeyCredential(verified.id(), member.id(), verified.record(), clock.instant()));
+        return issueWithCodes(member, previousRefresh);
+    }
+
+    private PasskeyResponses.Enrolled issueWithCodes(Member member, String previousRefresh) {
         codes.deleteForMember(member.id());
         var plaintext = new ArrayList<String>();
         for (int i = 0; i < 8; i++) {
@@ -97,17 +101,37 @@ public class PasskeyAccountService {
                     VerificationTokens.hash("recovery:" + member.id() + ":" + raw), member.id(), clock.instant()));
         }
         codes.flush();
-        // Redis는 2초 제한이다. 짧은 회원 잠금 안에서 발급해 복구/로그인 경합을 닫는다. SMTP는 호출하지 않는다.
         return new PasskeyResponses.Enrolled(
                 tokens.login(new MemberIdentity(member.id()), previousRefresh), List.copyOf(plaintext));
     }
 
+    @Transactional(value = "memberTransactionManager", readOnly = true)
+    public java.util.List<java.util.Map<String, String>> credentialChoices(String memberId) {
+        return credentials.findByMemberId(memberId).stream()
+                .map(value -> java.util.Map.of("type", "public-key", "id", value.id()))
+                .toList();
+    }
+
+    public PasskeyResponses.Enrolled renewCodes(
+            String memberId, String response, String challenge, String previousRefresh) {
+        var member = authenticateCredential(response, challenge, memberId);
+        tokens.logoutAll(new MemberIdentity(member.id()));
+        return issueWithCodes(member, previousRefresh);
+    }
+
     public com.imhear.backend.domain.member.dto.IssuedTokens authenticate(
             String response, String challenge, String previousRefresh) {
+        var member = authenticateCredential(response, challenge, null);
+        return tokens.login(new MemberIdentity(member.id()), previousRefresh);
+    }
+
+    private Member authenticateCredential(String response, String challenge, String expectedMember) {
         String id = verifier.credentialId(response);
         var candidate = credentials
                 .findById(id)
                 .orElseThrow(() -> new BusinessException(MemberError.PASSKEY_VERIFICATION_FAILED));
+        if (expectedMember != null && !expectedMember.equals(candidate.memberId()))
+            throw new BusinessException(MemberError.PASSKEY_VERIFICATION_FAILED);
         var member = members.findLocked(candidate.memberId())
                 .filter(value -> value.status() == Member.Status.ACTIVE)
                 .orElseThrow(() -> new BusinessException(MemberError.PASSKEY_VERIFICATION_FAILED));
@@ -115,9 +139,10 @@ public class PasskeyAccountService {
                 .findLocked(id)
                 .orElseThrow(() -> new BusinessException(MemberError.PASSKEY_VERIFICATION_FAILED));
         credential.authenticated(
-                verifier.authenticate(response, challenge, credential.credentialRecord(), member.id()),
+                verifier.authenticate(
+                        response, challenge, credential.credentialRecord(), member.id(), expectedMember == null),
                 clock.instant());
         credentials.flush();
-        return tokens.login(new MemberIdentity(member.id()), previousRefresh);
+        return member;
     }
 }
