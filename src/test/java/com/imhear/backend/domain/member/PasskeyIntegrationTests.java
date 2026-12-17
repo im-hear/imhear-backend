@@ -360,6 +360,9 @@ class PasskeyIntegrationTests {
         String email = email();
         createPasswordMember(email);
         String previousAccess = access;
+        assertThat(get("/api/v1/accounts/private", access).statusCode()).isEqualTo(403);
+        assertThat(body(get("/api/v1/accounts/private", access)).path("code").asText())
+                .isEqualTo("PASSKEY_REQUIRED");
         access = null;
         assertThat(post("/api/v1/members/security/passkeys/options", Map.of("password", "12345678"))
                         .statusCode())
@@ -391,6 +394,10 @@ class PasskeyIntegrationTests {
         assertThat(post("/api/v1/members/security/passkeys/options", Map.of("password", "12345678"))
                         .statusCode())
                 .isEqualTo(409);
+        assertThat(get("/api/v1/accounts/private", access).statusCode()).isEqualTo(404);
+        var blockedOrder = post("/api/v1/orders", Map.of());
+        assertThat(blockedOrder.statusCode()).isEqualTo(403);
+        assertThat(body(blockedOrder).path("code").asText()).isEqualTo("PASSKEY_REAUTHENTICATION_REQUIRED");
         assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "12345678"))
                         .statusCode())
                 .isEqualTo(200);
@@ -548,7 +555,7 @@ class PasskeyIntegrationTests {
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
                 .header("X-CSRF-TOKEN", csrf);
-        if (path.startsWith("/api/v1/members/") && access != null) builder.header("Authorization", "Bearer " + access);
+        if (!path.startsWith("/api/v1/auth/") && access != null) builder.header("Authorization", "Bearer " + access);
         return client.send(
                 builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(value)))
                         .build(),

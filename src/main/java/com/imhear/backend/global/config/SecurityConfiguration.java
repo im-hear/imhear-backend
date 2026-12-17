@@ -47,6 +47,9 @@ public class SecurityConfiguration {
             CsrfTokenRepository csrf,
             JwtDecoder decoder,
             MemberJwtAuthenticationConverter converter,
+            org.springframework.beans.factory.ObjectProvider<
+                            com.imhear.backend.domain.member.service.EmailPasswordService>
+                    memberPasswords,
             @Value("${security.allowed-origins}") List<String> origins)
             throws Exception {
         var cors = new CorsConfiguration();
@@ -103,6 +106,10 @@ public class SecurityConfiguration {
                                 error,
                                 request,
                                 response)))
+                .addFilterAfter(
+                        new SensitiveAccountFilter(memberPasswords, errors),
+                        org.springframework.security.oauth2.server.resource.web.authentication
+                                .BearerTokenAuthenticationFilter.class)
                 .authorizeHttpRequests(
                         config -> config.dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC)
                                 .permitAll()
