@@ -25,6 +25,8 @@
 - 기존 코드 전환은 구조 기준의 단계적 적용 절차를 따른다. 요청된 담당 범위를 확인하고 패키지 이동과 동작 변경을 나누어 기존 API·오류·이벤트·SSE 계약을 검증한다.
 - 완료 보고/PR에 적용한 계층·의존 방향과 회귀/성능 결과를 남긴다. 도구가 자동 강제하는 범위와 아직 수동 검토하는 기준을 구분한다.
 
+뉴스·공시 코드를 변경할 때는 [문서 도메인 계층](docs/engineering/documents-domain-layers.md)의 Controller → Service → Repository 경계를 유지하고 DocumentLayerArchitectureTests를 실행한다.
+
 ## HTTP·DB 오류를 변경할 때
 
 [오류 처리 품질 계약](CONSTRAINTS.md)을 먼저 읽는다. 업무 계층은 HTTP 없는 BusinessErrorCode/BusinessException을 사용하고 API 계층은 ApiProblemCatalog Bean을 등록해 중앙 처리기에 연결한다. 기본 경로에 도메인별 Advice를 반복 생성하지 않는다. 입력 검증은 실제 Jakarta provider로 확인하고, 안전한 fieldErrors·반환값 검증 500·DB 분류 회귀 검사를 추가한다. 상세 연결 방식은 [공통 예외처리 사용법](docs/engineering/backend-exceptions.md)을 따른다. JDK 21의 Maven verify가 구조 검사까지 통과한 결과를 PR에 남긴다.

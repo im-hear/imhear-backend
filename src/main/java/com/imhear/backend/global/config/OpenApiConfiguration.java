@@ -1,4 +1,4 @@
-package com.imhear.backend.market;
+package com.imhear.backend.global.config;
 
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
-class MarketOpenApiConfiguration {
+class OpenApiConfiguration {
     @Bean
     OpenAPI marketOpenApi() {
         return new OpenAPI()

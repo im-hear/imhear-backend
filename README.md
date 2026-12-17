@@ -1,7 +1,7 @@
 # imhear-backend
 
 Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 백엔드입니다.
-파이프라인의 현재가·분봉 조회 API, Swagger UI와 Actuator health를 제공합니다.
+파이프라인의 현재가·분봉과 PostgreSQL 종목 뉴스·공시 조회 API, Swagger UI와 Actuator health를 제공합니다.
 기본 실행은 저장소 연결을 끈 상태이며 시세 API가 503을 반환합니다. [시세 API·실행 계약](docs/market-api.md)을 확인하세요.
 
 ## 준비
@@ -53,6 +53,12 @@ Swagger의 `Try it out` → `Execute`로 요청할 수 있습니다. 기본 실�
 실제 KIS 조회 결과를 보려면 [REST 데이터 연결 절차](docs/market-api.md#실제-kis-rest-데이터로-로컬-실행)를 따릅니다.
 문서는 `local` 프로필에서 기본 활성화하며, 다른 프로필에서는 `API_DOCS_ENABLED=true`일 때만 활성화합니다.
 
+## 뉴스·공시 조회
+
+`GET /api/v1/news?symbol=005930`, `GET /api/v1/disclosures?symbol=005930`을 제공합니다.
+SELECT 전용 PostgreSQL 연결, 커서 페이지, 검색 설명·공시 날짜 정밀도와 오류 계약은
+[뉴스·공시 API·로컬 실행](docs/documents-api.md)을 확인하세요. 기본 실행에서는 이 API도 503을 반환합니다.
+
 ## 코드 포맷과 주석
 
 IntelliJ IDEA 2024.3에서 프로젝트 SDK·Maven Importer·Runner는 JDK 21로 설정합니다.
@@ -102,3 +108,9 @@ CI는 Java 21 Maven 검증과 이미지 빌드를 수행합니다. MySQL·Redis 
 
 2026-12-01 로컬 검증: Java 21 Maven verify, 컨텍스트 테스트 1개, JAR 패키징, Docker 이미지 빌드와 /actuator/health UP 통과.
 GitHub Actions는 설정만 추가했으며 원격 실행 결과는 아직 없습니다.
+
+## CI의 Maven 다운로드 오류
+
+Maven Wrapper 설치 파일을 받지 못하면 컴파일·테스트가 시작되지 않습니다.
+CI와 Docker는 설치 단계만 최대3회 확인하고, 실제 verify는 한 번 실행합니다.
+[원인 확인·재시도 정책·검증](docs/troubleshooting/maven-wrapper-download.md)을 참고하세요.
