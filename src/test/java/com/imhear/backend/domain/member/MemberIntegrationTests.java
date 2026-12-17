@@ -53,11 +53,25 @@ class MemberIntegrationTests {
     private CookieManager cookies;
     private HttpClient client;
     private String csrf;
+    private String accessToken;
+
+    @Autowired
+    com.imhear.backend.domain.member.repository.RedisTokenGrantStore tokenStore;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("member.rate-limit-namespace", () -> RUN + ":limits");
-        registry.add("member.session-namespace", () -> RUN);
+        registry.add("member.tokens.namespace", () -> RUN + ":tokens");
+        registry.add("member.tokens.issuer", () -> fixtures.auth.TestJwtKeys.settings()
+                .issuer());
+        registry.add("member.tokens.audience", () -> fixtures.auth.TestJwtKeys.settings()
+                .audience());
+        registry.add("member.tokens.key-id", () -> fixtures.auth.TestJwtKeys.settings()
+                .keyId());
+        registry.add("member.tokens.private-key-file", () -> fixtures.auth.TestJwtKeys.settings()
+                .privateKeyFile());
+        registry.add("member.tokens.public-jwks-file", () -> fixtures.auth.TestJwtKeys.settings()
+                .publicJwksFile());
         registry.add(
                 "member.db-url", () -> env("MEMBER_TEST_DB_URL", "jdbc:mysql://127.0.0.1:13316/imhear_member_test"));
         registry.add("member.db-user", () -> env("MEMBER_DB_USER", "imhear_member"));
@@ -75,6 +89,23 @@ class MemberIntegrationTests {
 
     @BeforeEach
     void client() throws Exception {
+        accessToken = null;
+        var redis = new org.springframework.data.redis.core.StringRedisTemplate(redisConnectionFactory);
+        var options = org.springframework.data.redis.core.ScanOptions.scanOptions()
+                .match(RUN + ":limits:*")
+                .count(100)
+                .build();
+        try (var cursor = redis.scan(options)) {
+            var ownKeys = new ArrayList<String>();
+            cursor.forEachRemaining(key -> {
+                if (key.startsWith(RUN + ":limits:")) {
+                    ownKeys.add(key);
+                }
+            });
+            if (!ownKeys.isEmpty()) {
+                redis.delete(ownKeys);
+            }
+        }
         cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         client = HttpClient.newBuilder()
                 .cookieHandler(cookies)
@@ -97,32 +128,26 @@ class MemberIntegrationTests {
                 .startsWith("$argon2id$");
         assertThat(post("/email-verifications/confirm", Map.of("token", token)).statusCode())
                 .isEqualTo(204);
-        String before = sessionId();
         var signedIn = login(email);
         assertThat(signedIn.statusCode()).isEqualTo(200);
-        assertThat(signedIn.headers().allValues("set-cookie").toString()).contains("HttpOnly", "SameSite=Lax");
-        assertThat(sessionId()).isNotEqualTo(before);
+        assertThat(json(signedIn).path("tokenType").asText()).isEqualTo("Bearer");
+        assertThat(json(signedIn).path("expiresIn").asInt()).isEqualTo(300);
+        assertThat(signedIn.headers().allValues("set-cookie").toString())
+                .contains("HttpOnly", "SameSite=Strict")
+                .doesNotContain("IMHEAR_SESSION", "JSESSIONID");
+        assertThat(signedIn.body()).doesNotContain("refreshToken", "$argon2", "passwordHash");
+        String oldAccess = accessToken;
         var me = get("/api/v1/members/me");
         assertThat(me.statusCode()).isEqualTo(200);
         assertThat(json(me).path("email").asText()).isEqualTo(email);
         assertThat(json(me).path("investmentProfileConsent").asBoolean()).isFalse();
         assertThat(me.body()).doesNotContain("password", "token", "ROLE_", "$argon");
-        // 로그인 시 기존 CSRF 토큰을 폐기한다.
+        // Refresh 쿠키만으로 개인 API에 접근할 수 없다.
+        assertThat(withToken("/api/v1/members/me", null).statusCode()).isEqualTo(401);
         assertThat(post("/logout", Map.of()).statusCode()).isEqualTo(403);
         refreshCsrf();
-        String oldSession = sessionId();
-        var redis = new org.springframework.data.redis.core.StringRedisTemplate(redisConnectionFactory);
-        assertThat(redis.hasKey(RUN + ":sessions:" + oldSession)).isTrue();
         assertThat(post("/logout", Map.of()).statusCode()).isEqualTo(204);
-        assertThat(get("/api/v1/members/me").statusCode()).isEqualTo(401);
-        var replay = HttpClient.newHttpClient()
-                .send(
-                        HttpRequest.newBuilder(uri("/api/v1/members/me"))
-                                .header("Cookie", "IMHEAR_SESSION=" + oldSession)
-                                .GET()
-                                .build(),
-                        HttpResponse.BodyHandlers.ofString());
-        assertThat(replay.statusCode()).isEqualTo(401);
+        assertThat(withToken("/api/v1/members/me", oldAccess).statusCode()).isEqualTo(401);
     }
 
     @Test
@@ -246,6 +271,20 @@ class MemberIntegrationTests {
                 profileTimes.add((System.nanoTime() - start) / 1_000_000);
             }
         }
+        var refreshTimes = new ArrayList<Long>();
+        for (int i = 0; i < 17; i++) {
+            refreshCsrf();
+            long started = System.nanoTime();
+            assertThat(post("/refresh", Map.of()).statusCode()).isEqualTo(200);
+            if (i >= 2) {
+                refreshTimes.add((System.nanoTime() - started) / 1_000_000);
+            }
+        }
+        Collections.sort(refreshTimes);
+        System.out.printf(
+                "MEMBER_REFRESH_PERFORMANCE samples=15 concurrency=1 p50_ms=%d p95_ms=%d%n",
+                refreshTimes.get(7), refreshTimes.get(14));
+        assertThat(refreshTimes.get(14)).isLessThan(250L);
         Collections.sort(loginTimes);
         Collections.sort(profileTimes);
         System.out.printf(
@@ -332,6 +371,118 @@ class MemberIntegrationTests {
         assertThat(credentials.findCredentialByEmail(email)).isEmpty();
     }
 
+    @Test
+    void refreshRotatesCookieAndReplayRevokesEvenTheNewAccessToken() throws Exception {
+        String email = email();
+        post("/register", registration(email, false));
+        post("/email-verifications/confirm", Map.of("token", mailToken(email)));
+        assertThat(login(email).statusCode()).isEqualTo(200);
+        String previous = refreshCookie();
+        refreshCsrf();
+        assertThat(post("/refresh", Map.of()).statusCode()).isEqualTo(200);
+        assertThat(refreshCookie()).isNotEqualTo(previous);
+        String latestAccess = accessToken;
+        assertThat(replayRefresh(previous).statusCode()).isEqualTo(401);
+        assertThat(withToken("/api/v1/members/me", latestAccess).statusCode()).isEqualTo(401);
+        refreshCsrf();
+        assertThat(post("/refresh", Map.of()).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void idleAbsoluteExpiryAndLostStoreStateFailClosed() throws Exception {
+        String email = email();
+        post("/register", registration(email, false));
+        post("/email-verifications/confirm", Map.of("token", mailToken(email)));
+        login(email);
+        var redis = new org.springframework.data.redis.core.StringRedisTemplate(redisConnectionFactory);
+        String key = grantKey(accessToken);
+        redis.opsForHash().put(key, "idle", "1");
+        assertThat(withToken("/api/v1/members/me", accessToken).statusCode()).isEqualTo(401);
+        refreshCsrf();
+        assertThat(post("/refresh", Map.of()).statusCode()).isEqualTo(401);
+        refreshCsrf();
+        login(email);
+        key = grantKey(accessToken);
+        redis.opsForHash().put(key, "absolute", "1");
+        assertThat(withToken("/api/v1/members/me", accessToken).statusCode()).isEqualTo(401);
+        refreshCsrf();
+        assertThat(post("/refresh", Map.of()).statusCode()).isEqualTo(401);
+        refreshCsrf();
+        login(email);
+        redis.delete(grantKey(accessToken));
+        assertThat(withToken("/api/v1/members/me", accessToken).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void logoutAllRevokesPreviouslyIssuedAccessTokens() throws Exception {
+        String email = email();
+        post("/register", registration(email, false));
+        post("/email-verifications/confirm", Map.of("token", mailToken(email)));
+        login(email);
+        String first = accessToken;
+        String second = loginOtherBrowser(email);
+        assertThat(withToken("/api/v1/members/me", first).statusCode()).isEqualTo(200);
+        refreshCsrf();
+        assertThat(post("/logout-all", Map.of()).statusCode()).isEqualTo(204);
+        assertThat(withToken("/api/v1/members/me", first).statusCode()).isEqualTo(401);
+        assertThat(withToken("/api/v1/members/me", second).statusCode()).isEqualTo(401);
+    }
+
+    private String grantKey(String token) {
+        var payload = mapper.readTree(
+                new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8));
+        return tokenStore.familyKey(
+                payload.path("sub").asText(), payload.path("sid").asText());
+    }
+
+    private HttpResponse<String> replayRefresh(String previous) throws Exception {
+        var jar = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        var refresh = new HttpCookie("IMHEAR_REFRESH", previous);
+        refresh.setPath("/");
+        refresh.setVersion(0);
+        jar.getCookieStore().add(uri("/"), refresh);
+        var other = HttpClient.newBuilder().cookieHandler(jar).build();
+        var proof = other.send(
+                HttpRequest.newBuilder(uri("/api/v1/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString());
+        return other.send(
+                HttpRequest.newBuilder(uri("/api/v1/auth/refresh"))
+                        .header("X-CSRF-TOKEN", json(proof).path("token").asText())
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void reloginRevokesThePreviousBrowserGrant() throws Exception {
+        String email = email();
+        post("/register", registration(email, false));
+        post("/email-verifications/confirm", Map.of("token", mailToken(email)));
+        login(email);
+        String previous = accessToken;
+        refreshCsrf();
+        login(email);
+        assertThat(withToken("/api/v1/members/me", previous).statusCode()).isEqualTo(401);
+        assertThat(get("/api/v1/members/me").statusCode()).isEqualTo(200);
+    }
+
+    private String loginOtherBrowser(String email) throws Exception {
+        var jar = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        var other = HttpClient.newBuilder().cookieHandler(jar).build();
+        var proof = other.send(
+                HttpRequest.newBuilder(uri("/api/v1/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString());
+        var signedIn = other.send(
+                HttpRequest.newBuilder(uri("/api/v1/auth/login"))
+                        .header("Content-Type", "application/json")
+                        .header("X-CSRF-TOKEN", json(proof).path("token").asText())
+                        .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(
+                                Map.of("email", email, "password", "a sufficiently long password"))))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(signedIn.statusCode()).isEqualTo(200);
+        return json(signedIn).path("accessToken").asText();
+    }
+
     private static String email() {
         return UUID.randomUUID() + "@example.test";
     }
@@ -355,9 +506,9 @@ class MemberIntegrationTests {
         csrf = json(get("/api/v1/auth/csrf")).path("token").asText();
     }
 
-    private String sessionId() {
+    private String refreshCookie() {
         return cookies.getCookieStore().getCookies().stream()
-                .filter(cookie -> cookie.getName().equals("IMHEAR_SESSION"))
+                .filter(cookie -> cookie.getName().equals("IMHEAR_REFRESH"))
                 .findFirst()
                 .orElseThrow()
                 .getValue();
@@ -368,12 +519,17 @@ class MemberIntegrationTests {
     }
 
     private HttpResponse<String> get(String path) throws Exception {
-        return client.send(
-                HttpRequest.newBuilder(uri(path))
-                        .timeout(Duration.ofSeconds(10))
-                        .GET()
-                        .build(),
-                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        return withToken(path, accessToken);
+    }
+
+    private HttpResponse<String> withToken(String path, String token) throws Exception {
+        var builder = HttpRequest.newBuilder(uri(path))
+                .timeout(Duration.ofSeconds(10))
+                .GET();
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
     private HttpResponse<String> post(String path, Object body) throws Exception {
@@ -383,15 +539,22 @@ class MemberIntegrationTests {
             confirmed.putIfAbsent("password", "a sufficiently long password");
             body = confirmed;
         }
-        return client.send(
-                HttpRequest.newBuilder(uri("/api/v1/auth" + path))
-                        .timeout(Duration.ofSeconds(10))
-                        .header("Content-Type", "application/json")
-                        .header("X-CSRF-TOKEN", csrf)
-                        .POST(HttpRequest.BodyPublishers.ofString(
+        var builder = HttpRequest.newBuilder(uri("/api/v1/auth" + path))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .header("X-CSRF-TOKEN", csrf);
+        if (path.equals("/logout-all") && accessToken != null) {
+            builder.header("Authorization", "Bearer " + accessToken);
+        }
+        var response = client.send(
+                builder.POST(HttpRequest.BodyPublishers.ofString(
                                 mapper.writeValueAsString(body), StandardCharsets.UTF_8))
                         .build(),
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if ((path.equals("/login") || path.equals("/refresh")) && response.statusCode() == 200) {
+            accessToken = json(response).path("accessToken").asText();
+        }
+        return response;
     }
 
     private JsonNode json(HttpResponse<String> response) {

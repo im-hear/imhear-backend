@@ -10,15 +10,10 @@ import org.springframework.data.redis.connection.*;
 import org.springframework.data.redis.connection.lettuce.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.session.data.redis.config.annotation.web.http.EnableRedisHttpSession;
-import org.springframework.session.web.http.*;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "member.enabled", havingValue = "true")
-@EnableRedisHttpSession(
-        maxInactiveIntervalInSeconds = 1800,
-        redisNamespace = "${member.session-namespace:imhear:member}")
-public class MemberSessionConfiguration {
+public class MemberRedisConfiguration {
     @Bean(destroyMethod = "destroy")
     LettuceConnectionFactory memberRedisConnectionFactory(MemberSettings settings) {
         var standalone = new RedisStandaloneConfiguration(settings.redisHost(), settings.redisPort());
@@ -31,18 +26,6 @@ public class MemberSessionConfiguration {
                 .shutdownTimeout(Duration.ofMillis(100))
                 .build();
         return new LettuceConnectionFactory(standalone, client);
-    }
-
-    @Bean
-    CookieSerializer memberCookieSerializer(MemberSettings settings) {
-        var serializer = new DefaultCookieSerializer();
-        serializer.setCookieName("IMHEAR_SESSION");
-        serializer.setCookiePath("/");
-        serializer.setUseHttpOnlyCookie(true);
-        serializer.setUseSecureCookie(settings.cookieSecure());
-        serializer.setSameSite("Lax");
-        serializer.setUseBase64Encoding(false);
-        return serializer;
     }
 
     @Bean

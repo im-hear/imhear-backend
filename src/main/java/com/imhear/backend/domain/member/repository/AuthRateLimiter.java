@@ -24,11 +24,17 @@ public class AuthRateLimiter {
     }
 
     public void check(String operation, String address, String email) {
-        int seconds = operation.equals("login") || operation.equals("verify") || operation.equals("csrf") ? 900 : 3600;
-        count(
-                operation + ":ip:" + digest(address),
-                seconds,
-                operation.equals("csrf") ? 120 : operation.equals("login") ? 50 : 20);
+        int seconds =
+                java.util.Set.of("login", "verify", "csrf", "refresh", "logout").contains(operation) ? 900 : 3600;
+        int maximum =
+                switch (operation) {
+                    case "csrf" -> 120;
+                    case "login" -> 50;
+                    case "refresh", "logout" -> 60;
+                    case "logout-all" -> 10;
+                    default -> 20;
+                };
+        count(operation + ":ip:" + digest(address), seconds, maximum);
         if (email != null) {
             count(operation + ":email:" + digest(email), seconds, operation.equals("login") ? 10 : 3);
         }

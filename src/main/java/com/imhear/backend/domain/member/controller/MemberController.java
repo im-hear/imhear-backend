@@ -10,7 +10,7 @@ import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-@SecurityRequirement(name = "memberSession")
+@SecurityRequirement(name = "accessToken")
 @RestController
 @RequestMapping("/api/v1/members")
 @ConditionalOnProperty(name = "member.enabled", havingValue = "true")

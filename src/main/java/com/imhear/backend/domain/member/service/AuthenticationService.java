@@ -27,21 +27,22 @@ public class AuthenticationService {
     }
 
     public void register(
-            String email, String name, String password, boolean consent, String address, String sessionId) {
+            String email, String name, String password, boolean consent, String address, String browserProof) {
         email = normalizedEmail(email);
         limits.check("register", address, email);
-        registrations.register(email, name.strip(), password, consent, VerificationTokens.hash(sessionId));
+        registrations.register(
+                email, name.strip(), password, consent, VerificationTokens.hash("email-browser:" + browserProof));
     }
 
-    public void resend(String email, String address, String sessionId) {
+    public void resend(String email, String address, String browserProof) {
         email = normalizedEmail(email);
         limits.check("resend", address, email);
-        registrations.resend(email, VerificationTokens.hash(sessionId));
+        registrations.resend(email, VerificationTokens.hash("email-browser:" + browserProof));
     }
 
-    public void verify(String token, String password, String address, String sessionId) {
+    public void verify(String token, String password, String address, String browserProof) {
         limits.check("verify", address, null);
-        registrations.verify(token, VerificationTokens.hash(sessionId), password);
+        registrations.verify(token, VerificationTokens.hash("email-browser:" + browserProof), password);
     }
 
     public MemberIdentity authenticate(String email, String password, String address) {
@@ -66,5 +67,9 @@ public class AuthenticationService {
         } catch (IllegalArgumentException error) {
             throw new BusinessException(MemberError.MEMBER_INPUT_INVALID, error);
         }
+    }
+
+    public void checkTokenRequest(String operation, String address) {
+        limits.check(operation, address, null);
     }
 }

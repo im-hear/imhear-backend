@@ -10,9 +10,5 @@ import org.springframework.context.annotation.Configuration;
         type = SecuritySchemeType.APIKEY,
         in = SecuritySchemeIn.HEADER,
         paramName = "X-CSRF-TOKEN")
-@SecurityScheme(
-        name = "memberSession",
-        type = SecuritySchemeType.APIKEY,
-        in = SecuritySchemeIn.COOKIE,
-        paramName = "IMHEAR_SESSION")
+@SecurityScheme(name = "accessToken", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT")
 public class AuthenticationOpenApiConfiguration {}
