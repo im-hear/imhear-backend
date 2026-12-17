@@ -22,6 +22,8 @@ public class AuthenticationOpenApiConfiguration {
             var paths = api.getPaths();
             for (String path : List.of(
                     "/api/v1/auth/logout-all",
+                    "/api/v1/members/security/passkeys/options",
+                    "/api/v1/members/security/passkeys/confirm",
                     "/api/v1/members/security/recovery-codes/options",
                     "/api/v1/members/security/recovery-codes/confirm")) {
                 var operation = paths == null ? null : paths.get(path);
@@ -32,6 +34,9 @@ public class AuthenticationOpenApiConfiguration {
                                     .addList("accessToken")
                                     .addList("csrf")));
             }
+            var state = paths == null ? null : paths.get("/api/v1/members/security/passkeys");
+            if (state != null && state.getGet() != null)
+                state.getGet().setSecurity(List.of(new SecurityRequirement().addList("accessToken")));
         };
     }
 }

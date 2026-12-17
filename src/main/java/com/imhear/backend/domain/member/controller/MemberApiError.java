@@ -18,6 +18,8 @@ public enum MemberApiError implements ApiProblemType {
     MEMBER_NOT_ACTIVE(HttpStatus.UNAUTHORIZED, "로그인 후 이용해 주세요."),
     AUTH_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "요청이 많아요. 잠시 후 다시 시도해 주세요."),
     AUTH_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "인증 서비스에 연결할 수 없어요. 잠시 후 다시 확인해 주세요."),
+    PASSWORD_REAUTHENTICATION_FAILED(HttpStatus.UNAUTHORIZED, "현재 비밀번호를 다시 확인해 주세요."),
+    PASSKEY_REQUIRED(HttpStatus.FORBIDDEN, "계좌·주문 이용 전 간편인증을 등록해 주세요."),
     PASSKEY_FLOW_EXPIRED(HttpStatus.BAD_REQUEST, "확인 시간이 만료되었어요. 이메일 확인 또는 패스키 인증을 다시 시작해 주세요."),
     PASSKEY_VERIFICATION_FAILED(HttpStatus.UNAUTHORIZED, "패스키를 확인하지 못했어요. 다시 시도하거나 계정을 복구해 주세요."),
     PASSKEY_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이미 등록된 패스키예요. 다른 패스키를 사용해 주세요."),

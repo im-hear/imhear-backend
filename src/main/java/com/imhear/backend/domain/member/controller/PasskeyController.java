@@ -1,9 +1,7 @@
 package com.imhear.backend.domain.member.controller;
 
 import com.imhear.backend.domain.member.dto.*;
-import com.imhear.backend.domain.member.exception.MemberError;
 import com.imhear.backend.domain.member.service.PasskeyService;
-import com.imhear.backend.global.error.BusinessException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.servlet.http.*;
@@ -41,7 +39,7 @@ public class PasskeyController {
     @SecurityRequirement(name = "csrf")
     @Operation(summary = "가입·복구 이메일 확인 링크 발송")
     public ResponseEntity<Void> email(@Valid @RequestBody PasskeyRequests.Email input, HttpServletRequest request) {
-        service.email(input.email(), input.purpose() == PasskeyRequests.Purpose.RECOVER, request.getRemoteAddr());
+        service.email(input.email(), input.purpose(), request.getRemoteAddr());
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).build();
     }
 
@@ -125,33 +123,11 @@ public class PasskeyController {
     }
 
     private String flowCookie(HttpServletRequest request) {
-        String found = null;
-        if (request.getCookies() != null)
-            for (var cookie : request.getCookies())
-                if (cookie.getName().equals(cookieName())) {
-                    if (found != null) throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
-                    found = cookie.getValue();
-                }
-        if (found == null || !found.matches("[A-Za-z0-9_-]{43}"))
-            throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
-        return found;
-    }
-
-    private String cookieName() {
-        return secure ? "__Host-IMHEAR_FLOW" : "IMHEAR_FLOW";
+        return MemberFlowCookies.read(request, secure);
     }
 
     private void cookie(HttpServletResponse response, String value, Duration ttl) {
-        response.addHeader(
-                HttpHeaders.SET_COOKIE,
-                ResponseCookie.from(cookieName(), value)
-                        .httpOnly(true)
-                        .secure(secure)
-                        .sameSite("Strict")
-                        .path("/")
-                        .maxAge(ttl)
-                        .build()
-                        .toString());
+        MemberFlowCookies.write(response, secure, value, ttl);
     }
 
     private static <T> ResponseEntity<T> ok(T body) {

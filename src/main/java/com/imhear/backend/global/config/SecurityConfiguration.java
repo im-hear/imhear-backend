@@ -123,6 +123,9 @@ public class SecurityConfiguration {
                                 .permitAll()
                                 .requestMatchers(
                                         HttpMethod.POST,
+                                        "/api/v1/auth/password/signup",
+                                        "/api/v1/auth/password/login",
+                                        "/api/v1/auth/password/reset",
                                         "/api/v1/auth/passkeys/email",
                                         "/api/v1/auth/passkeys/email/confirm",
                                         "/api/v1/auth/passkeys/signup/options",

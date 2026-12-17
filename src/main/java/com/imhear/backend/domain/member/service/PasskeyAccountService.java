@@ -84,7 +84,7 @@ public class PasskeyAccountService {
             members.saveAndFlush(member);
         }
         if (credentials.existsById(verified.id())) throw new BusinessException(MemberError.PASSKEY_ALREADY_REGISTERED);
-        passwords.deleteById(member.id());
+        if (state.kind() == PasskeyState.Kind.REGISTER_SIGNUP) passwords.deleteById(member.id());
         credentials.saveAndFlush(new PasskeyCredential(verified.id(), member.id(), verified.record(), clock.instant()));
         return issueWithCodes(member, previousRefresh);
     }
@@ -144,5 +144,33 @@ public class PasskeyAccountService {
                 clock.instant());
         credentials.flush();
         return member;
+    }
+
+    @Transactional(value = "memberTransactionManager", readOnly = true)
+    public com.imhear.backend.domain.member.dto.MemberProfile registrationMember(String memberId) {
+        var member = members.findById(memberId)
+                .filter(m -> m.status() == Member.Status.ACTIVE)
+                .orElseThrow(() -> new BusinessException(MemberError.MEMBER_NOT_ACTIVE));
+        if (credentials.existsByMemberId(memberId)) throw new BusinessException(MemberError.PASSKEY_ALREADY_REGISTERED);
+        return new com.imhear.backend.domain.member.dto.MemberProfile(
+                member.id(), member.email(), member.displayName(), member.investmentProfileConsent());
+    }
+
+    public com.imhear.backend.domain.member.dto.IssuedTokens attachFirst(
+            PasskeyState proof, PasskeyVerifier.VerifiedCredential verified, String previousRefresh) {
+        var member = members.findLocked(proof.memberId())
+                .filter(m -> m.status() == Member.Status.ACTIVE)
+                .orElseThrow(() -> new BusinessException(MemberError.MEMBER_NOT_ACTIVE));
+        if (credentials.existsByMemberId(member.id()) || credentials.existsById(verified.id()))
+            throw new BusinessException(MemberError.PASSKEY_ALREADY_REGISTERED);
+        String hash = passwords
+                .findById(member.id())
+                .map(EmailCredential::passwordHash)
+                .orElse("");
+        if (!VerificationTokens.hash("password-version:" + hash).equals(proof.recoveryHash()))
+            throw new BusinessException(MemberError.PASSWORD_REAUTHENTICATION_FAILED);
+        credentials.saveAndFlush(new PasskeyCredential(verified.id(), member.id(), verified.record(), clock.instant()));
+        tokens.logoutAll(new MemberIdentity(member.id()));
+        return tokens.login(new MemberIdentity(member.id()), previousRefresh);
     }
 }

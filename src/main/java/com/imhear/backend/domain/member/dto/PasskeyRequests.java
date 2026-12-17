@@ -8,7 +8,8 @@ public final class PasskeyRequests {
 
     public enum Purpose {
         SIGNUP,
-        RECOVER
+        RECOVER,
+        PASSWORD_RESET
     }
 
     public record Email(

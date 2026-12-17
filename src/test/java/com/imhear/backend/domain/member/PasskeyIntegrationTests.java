@@ -315,6 +315,181 @@ class PasskeyIntegrationTests {
         assertThat(members.findByEmail(email)).isEmpty();
     }
 
+    @Test
+    void passwordSignupNeedsEmailAndConsentButNotPasskeysOrRecoveryCodes() throws Exception {
+        String email = email();
+        assertThat(post("/api/v1/auth/password/signup", passwordSignup("12345678"))
+                        .statusCode())
+                .isEqualTo(400);
+        mail(email, "SIGNUP");
+        confirm(email);
+        assertThat(post("/api/v1/auth/password/signup", passwordSignup("1234567"))
+                        .statusCode())
+                .isEqualTo(400);
+        var invalidConsent = new HashMap<>(passwordSignup("12345678"));
+        invalidConsent.put("termsAccepted", false);
+        assertThat(post("/api/v1/auth/password/signup", invalidConsent).statusCode())
+                .isEqualTo(400);
+        var response = post("/api/v1/auth/password/signup", passwordSignup("12345678"));
+        assertThat(response.statusCode()).isEqualTo(200);
+        var result = body(response);
+        access = result.path("accessToken").asText();
+        String id = result.path("member").path("id").asText();
+        assertThat(result.has("recoveryCodes")).isFalse();
+        assertThat(codes.findAll().stream().filter(c -> c.memberId().equals(id)))
+                .isEmpty();
+        assertThat(body(get("/api/v1/members/security/passkeys", access))
+                        .path("passkeyRegistered")
+                        .asBoolean())
+                .isFalse();
+        assertThat(get("/api/v1/members/me", access).statusCode()).isEqualTo(200);
+        assertThat(post("/api/v1/auth/password/signup", passwordSignup("12345678"))
+                        .statusCode())
+                .isEqualTo(400);
+        assertThat(post("/api/v1/auth/logout", Map.of()).statusCode()).isEqualTo(204);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "bad-password"))
+                        .statusCode())
+                .isEqualTo(401);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "12345678"))
+                        .statusCode())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void firstPasskeyIsOptionalRequiresPasswordAndCannotBeAddedWithOnlyStolenBearer() throws Exception {
+        String email = email();
+        createPasswordMember(email);
+        String previousAccess = access;
+        access = null;
+        assertThat(post("/api/v1/members/security/passkeys/options", Map.of("password", "12345678"))
+                        .statusCode())
+                .isEqualTo(401);
+        access = previousAccess;
+        assertThat(post("/api/v1/members/security/passkeys/options", Map.of("password", "wrong-password"))
+                        .statusCode())
+                .isEqualTo(401);
+        var options = body(post("/api/v1/members/security/passkeys/options", Map.of("password", "12345678")));
+        var device = new PasskeyDevice();
+        var finish = finish(
+                options,
+                device.registration(options.path("publicKey").path("challenge").asText(), ORIGIN, true));
+        var owner = client;
+        client = HttpClient.newBuilder()
+                .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
+                .build();
+        assertThat(post("/api/v1/members/security/passkeys/confirm", finish).statusCode())
+                .isEqualTo(400);
+        client = owner;
+        var result = post("/api/v1/members/security/passkeys/confirm", finish);
+        assertThat(result.statusCode()).isEqualTo(200);
+        access = body(result).path("accessToken").asText();
+        assertThat(get("/api/v1/members/me", previousAccess).statusCode()).isEqualTo(401);
+        assertThat(body(get("/api/v1/members/security/passkeys", access))
+                        .path("passkeyRegistered")
+                        .asBoolean())
+                .isTrue();
+        assertThat(post("/api/v1/members/security/passkeys/options", Map.of("password", "12345678"))
+                        .statusCode())
+                .isEqualTo(409);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "12345678"))
+                        .statusCode())
+                .isEqualTo(200);
+        var schema = body(get("/v3/api-docs", null))
+                .path("paths")
+                .path("/api/v1/members/security/passkeys/confirm")
+                .path("post")
+                .path("security");
+        assertThat(schema.size()).isEqualTo(1);
+        assertThat(schema.path(0).has("csrf") && schema.path(0).has("accessToken"))
+                .isTrue();
+    }
+
+    @Test
+    void passwordResetRevokesTokensButDoesNotDeleteOrReplaceExistingPasskeys() throws Exception {
+        String email = email();
+        createPasswordMember(email);
+        var device = new PasskeyDevice();
+        var options = body(post("/api/v1/members/security/passkeys/options", Map.of("password", "12345678")));
+        var enrolled = post(
+                "/api/v1/members/security/passkeys/confirm",
+                finish(
+                        options,
+                        device.registration(
+                                options.path("publicKey").path("challenge").asText(), ORIGIN, true)));
+        assertThat(enrolled.statusCode()).isEqualTo(200);
+        access = body(enrolled).path("accessToken").asText();
+        String previousAccess = access;
+        mail(email, "PASSWORD_RESET");
+        confirm(email);
+        assertThat(body(get("/api/v1/auth/passkeys/flow", null)).path("purpose").asText())
+                .isEqualTo("PASSWORD_RESET");
+        assertThat(post("/api/v1/auth/passkeys/recover/options", Map.of("recoveryCode", "0".repeat(32)))
+                        .statusCode())
+                .isEqualTo(400);
+        assertThat(post("/api/v1/auth/password/reset", Map.of("password", "1234567"))
+                        .statusCode())
+                .isEqualTo(400);
+        assertThat(post("/api/v1/auth/password/reset", Map.of("password", "new-password-123"))
+                        .statusCode())
+                .isEqualTo(204);
+        assertThat(get("/api/v1/members/me", previousAccess).statusCode()).isEqualTo(401);
+        assertThat(post("/api/v1/auth/password/reset", Map.of("password", "new-password-123"))
+                        .statusCode())
+                .isEqualTo(400);
+        assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "12345678"))
+                        .statusCode())
+                .isEqualTo(401);
+        var login = post("/api/v1/auth/password/login", Map.of("email", email, "password", "new-password-123"));
+        assertThat(login.statusCode()).isEqualTo(200);
+        access = body(login).path("accessToken").asText();
+        assertThat(body(get("/api/v1/members/security/passkeys", access))
+                        .path("passkeyRegistered")
+                        .asBoolean())
+                .isTrue();
+        assertThat(post("/api/v1/members/security/passkeys/options", Map.of("password", "new-password-123"))
+                        .statusCode())
+                .isEqualTo(409);
+    }
+
+    @Test
+    void newPasswordLoginMeetsLocalLatencyBudget() throws Exception {
+        String email = email();
+        createPasswordMember(email);
+        var times = new ArrayList<Long>();
+        for (int i = 0; i < 8; i++) {
+            long start = System.nanoTime();
+            assertThat(post("/api/v1/auth/password/login", Map.of("email", email, "password", "12345678"))
+                            .statusCode())
+                    .isEqualTo(200);
+            if (i >= 2) times.add((System.nanoTime() - start) / 1_000_000);
+        }
+        times.sort(Long::compare);
+        System.out.printf(
+                "password_signup_login_local samples=6 warmup=2 concurrency=1 p50_ms=%d p95_ms=%d errors=0%n",
+                times.get(2), times.get(5));
+        assertThat(times.get(5)).isLessThan(1500);
+    }
+
+    private Map<String, Object> passwordSignup(String password) {
+        return Map.of(
+                "password",
+                password,
+                "termsAccepted",
+                true,
+                "privacyAccepted",
+                true,
+                "investmentProfileConsent",
+                false);
+    }
+
+    private void createPasswordMember(String email) throws Exception {
+        mail(email, "SIGNUP");
+        confirm(email);
+        var response = post("/api/v1/auth/password/signup", passwordSignup("12345678"));
+        assertThat(response.statusCode()).isEqualTo(200);
+        access = body(response).path("accessToken").asText();
+    }
+
     private JsonNode signup(String email, PasskeyDevice device) throws Exception {
         mail(email, "SIGNUP");
         confirm(email);

@@ -21,7 +21,7 @@ public class PasskeyConfiguration {
     public PasskeyConfiguration(Environment environment) {
         if (environment.getProperty("member.password-enabled", Boolean.class, false))
             throw new IllegalArgumentException(
-                    "Password compatibility and passwordless registration cannot be enabled together");
+                    "Legacy registration API and confirmed-email registration cannot be enabled together");
     }
 
     @Bean
@@ -60,5 +60,25 @@ public class PasskeyConfiguration {
             AuthRateLimiter limits,
             PasskeySettings settings) {
         return new PasskeyService(states, accounts, verifier, mail, limits, settings);
+    }
+
+    @Bean
+    PasswordAccountService passwordAccountService(
+            MemberRepository members,
+            EmailCredentialRepository passwords,
+            PasskeyCredentialRepository passkeys,
+            MemberTokenService tokens,
+            Clock clock) {
+        return new PasswordAccountService(members, passwords, passkeys, tokens, clock);
+    }
+
+    @Bean
+    EmailPasswordService emailPasswordService(
+            PasskeyStateStore states,
+            PasswordAccountService accounts,
+            MemberService members,
+            org.springframework.security.crypto.password.PasswordEncoder encoder,
+            AuthRateLimiter limits) {
+        return new EmailPasswordService(states, accounts, members, encoder, limits);
     }
 }

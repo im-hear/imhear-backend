@@ -12,10 +12,13 @@ public record PasskeyState(
     public enum Kind {
         MAIL_SIGNUP,
         MAIL_RECOVER,
+        MAIL_PASSWORD_RESET,
         FLOW_SIGNUP,
         FLOW_RECOVER,
+        FLOW_PASSWORD_RESET,
         REGISTER_SIGNUP,
         REGISTER_RECOVER,
+        REGISTER_ADDITIONAL,
         RECOVERY_CODES,
         LOGIN
     }

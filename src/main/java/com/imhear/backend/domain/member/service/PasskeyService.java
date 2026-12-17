@@ -35,17 +35,30 @@ public class PasskeyService {
         this.settings = settings;
     }
 
-    public void email(String input, boolean recovery, String address) {
+    public void email(String input, PasskeyRequests.Purpose purpose, String address) {
         String email;
         try {
             email = EmailAddress.normalize(input);
         } catch (IllegalArgumentException error) {
             throw new BusinessException(MemberError.MEMBER_INPUT_INVALID, error);
         }
+        boolean recovery = purpose != PasskeyRequests.Purpose.SIGNUP;
         limits.check(recovery ? "recovery-mail" : "signup-mail", address, email);
         // 가입 여부에 따른 응답·메일 전송 시간 차이를 만들지 않는다. 복구 권한은 두 증거로 별도 확인한다.
         String secret = VerificationTokens.create();
-        states.mail(secret, new PasskeyState(recovery ? MAIL_RECOVER : MAIL_SIGNUP, email, "", "", "", "", false, ""));
+        states.mail(
+                secret,
+                new PasskeyState(
+                        purpose == PasskeyRequests.Purpose.PASSWORD_RESET
+                                ? MAIL_PASSWORD_RESET
+                                : recovery ? MAIL_RECOVER : MAIL_SIGNUP,
+                        email,
+                        "",
+                        "",
+                        "",
+                        "",
+                        false,
+                        ""));
         mail.confirmation(email, secret, recovery);
     }
 
@@ -63,7 +76,9 @@ public class PasskeyService {
         String memberId = accounts.byEmail(email.email()).map(Member::id).orElseGet(() -> UUID.randomUUID()
                 .toString());
         var flow = new PasskeyState(
-                email.kind() == MAIL_RECOVER ? FLOW_RECOVER : FLOW_SIGNUP,
+                email.kind() == MAIL_PASSWORD_RESET
+                        ? FLOW_PASSWORD_RESET
+                        : email.kind() == MAIL_RECOVER ? FLOW_RECOVER : FLOW_SIGNUP,
                 email.email(),
                 memberId,
                 "",
@@ -72,13 +87,20 @@ public class PasskeyService {
                 false,
                 "");
         states.put("flow", secret, flow, Duration.ofMinutes(10));
-        return new Confirmation(
-                secret, new PasskeyResponses.Flow(flow.kind() == FLOW_RECOVER ? "RECOVER" : "SIGNUP", flow.email()));
+        return new Confirmation(secret, flowResponse(flow));
     }
 
     public PasskeyResponses.Flow flow(String secret) {
         var state = states.read("flow", secret);
-        return new PasskeyResponses.Flow(state.kind() == FLOW_RECOVER ? "RECOVER" : "SIGNUP", state.email());
+        return flowResponse(state);
+    }
+
+    private static PasskeyResponses.Flow flowResponse(PasskeyState state) {
+        return new PasskeyResponses.Flow(
+                state.kind() == FLOW_PASSWORD_RESET
+                        ? "PASSWORD_RESET"
+                        : state.kind() == FLOW_RECOVER ? "RECOVER" : "SIGNUP",
+                state.email());
     }
 
     public PasskeyResponses.Options signup(String secret, String name, boolean consent, String address) {
@@ -240,5 +262,26 @@ public class PasskeyService {
         if (state.kind() != RECOVERY_CODES || !memberId.equals(state.memberId()))
             throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
         return accounts.renewCodes(memberId, response, state.challenge(), previousRefresh);
+    }
+
+    public PasskeyResponses.Options enrollmentOptions(String memberId, String browser, String proof, String address) {
+        limits.check("passkey-options", address, null);
+        var member = accounts.registrationMember(memberId);
+        return registration(
+                browser,
+                new PasskeyState(REGISTER_ADDITIONAL, member.email(), member.id(), "", "", "", false, ""),
+                REGISTER_ADDITIONAL,
+                member.displayName(),
+                false,
+                proof);
+    }
+
+    public IssuedTokens attach(
+            String memberId, String browser, String ceremony, String response, String previousRefresh, String address) {
+        limits.check("verify", address, null);
+        var state = states.consume("ceremony", ceremony, VerificationTokens.hash(browser));
+        if (state.kind() != REGISTER_ADDITIONAL || !state.memberId().equals(memberId))
+            throw new BusinessException(MemberError.PASSKEY_FLOW_EXPIRED);
+        return accounts.attachFirst(state, verifier.register(response, state.challenge()), previousRefresh);
     }
 }

@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
 public interface PasskeyCredentialRepository extends JpaRepository<PasskeyCredential, String> {
+    boolean existsByMemberId(String memberId);
+
     java.util.List<PasskeyCredential> findByMemberId(String memberId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

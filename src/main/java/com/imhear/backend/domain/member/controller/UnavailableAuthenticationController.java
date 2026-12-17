@@ -9,6 +9,9 @@ import org.springframework.web.bind.annotation.*;
 @ConditionalOnProperty(name = "member.enabled", havingValue = "false", matchIfMissing = true)
 public class UnavailableAuthenticationController {
     @PostMapping({
+        "/api/v1/auth/password/signup",
+        "/api/v1/auth/password/login",
+        "/api/v1/auth/password/reset",
         "/api/v1/auth/passkeys/email",
         "/api/v1/auth/passkeys/email/confirm",
         "/api/v1/auth/passkeys/signup/options",
