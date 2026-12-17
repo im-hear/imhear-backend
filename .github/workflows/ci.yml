@@ -4,10 +4,32 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github -p test_ci_scope.py
+      - id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/ci_scope.py
   quality:
+    timeout-minutes: 15
+    needs: scope
+    if: needs.scope.outputs.mode != 'docs'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -24,6 +46,7 @@ jobs:
           chmod +x mvnw
           sh .mvn/bootstrap-maven.sh
       - name: Prepare isolated documents PostgreSQL
+        if: needs.scope.outputs.mode == 'full'
         shell: bash
         run: |
           owner_password=$(openssl rand -hex 24)
@@ -54,6 +77,7 @@ jobs:
             echo "DOCUMENTS_TEST_READER_PASSWORD=$reader_password"
           } >> "$GITHUB_ENV"
       - name: Prepare isolated member MySQL Redis and mail
+        if: needs.scope.outputs.mode == 'full'
         shell: bash
         run: |
           owner_password=$(openssl rand -hex 24)
@@ -85,20 +109,41 @@ jobs:
             echo "MEMBER_REDIS_PASSWORD=$redis_password"
             echo "MEMBER_MAIL_PORT=11035"
           } >> "$GITHUB_ENV"
-      - run: ./mvnw -B -ntp verify
+      - name: Verify and package once
+        run: ./mvnw -B -ntp verify
+        env:
+          MEMBER_INTEGRATION: ${{ needs.scope.outputs.mode == 'full' && 'true' || 'false' }}
+          DOCUMENTS_INTEGRATION: ${{ needs.scope.outputs.mode == 'full' && 'true' || 'false' }}
       - run: python3 -m unittest discover -s tools -p test_check_auth_results.py -v
       - run: python3 tools/check_auth_results.py
-      - run: docker build -t imhear-backend:ci .
+        if: needs.scope.outputs.mode == 'full'
+      - name: Save verified application JAR
+        if: needs.scope.outputs.mode == 'full'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-backend-jar
+          path: target/imhear-backend-0.0.1-SNAPSHOT.jar
+          if-no-files-found: error
+          retention-days: 1
       - name: Remove isolated test database
-        if: always()
+        if: always() && needs.scope.outputs.mode == 'full'
         run: docker rm -f imhear-documents-ci imhear-member-ci imhear-member-redis-ci imhear-member-mail-ci || true
   auth-regression:
+    needs: [scope, quality]
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Restore verified application JAR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-backend-jar
+          path: target
+      - name: Assemble current backend image without rebuilding Java
+        run: docker build --target ci-runtime --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t imhear-backend:ci .
       - name: Read reviewed peer revision
         id: peer
         shell: bash
@@ -125,6 +170,8 @@ jobs:
         working-directory: .auth-peer
       - name: Test built Nginx Spring authentication and shared-cookie tabs
         run: node .auth-peer/tools/run-auth-ci.mjs .auth-peer .
+        env:
+          AUTH_CI_BACKEND_IMAGE: imhear-backend:ci
       # Export no mail, keys, raw network trace or DOM snapshots.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -135,12 +182,17 @@ jobs:
           retention-days: 7
   check:
     if: always()
-    needs: [quality, auth-regression]
+    needs: [scope, quality, auth-regression]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require every quality gate
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require all selected checks
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          MODE: ${{ needs.scope.outputs.mode }}
           QUALITY_RESULT: ${{ needs.quality.result }}
           AUTH_RESULT: ${{ needs.auth-regression.result }}
-        run: test "$QUALITY_RESULT" = success && test "$AUTH_RESULT" = success
+        run: python3 .github/ci_scope.py --check

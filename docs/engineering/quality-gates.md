@@ -29,11 +29,26 @@ PR에는 대상 커밋/서로 맞춘 버전, 실제 실행 명령·환경·통�
 
 ## CI의 강제 범위
 
-양쪽 저장소의 CI는 `quality`와 `auth-regression`을 실행하고 최종 **`check`**가 두 결과 모두 success인지 확인한다. 하위 작업 실패·취소·skip도 최종 check 실패다. 경로 필터·continue-on-error·조건부 통과로 필수 인증 검사를 우회하지 않는다. 검사 도구의 실패/누락 판정도 자체 테스트한다.
+PR마다 `scope`가 분류기 자체 검사 후 실제 병합 트리와 기준 커밋을 비교한다. 문서만 바뀌면 `docs`, 명시한 일반 시장/뉴스·공시 코드·테스트는 `fast`다. 인증·권한·공통 설정·배포·의존성과 미분류 경로가 포함되거나 비교가 불확실하면 `full`이다. 일반 경로는 domain/documents·domain/market·기존 market 아래 Java와 해당 테스트 및 분류기에 명시한 조회 API 테스트다. security/permission/authentication/authorization/credential 이름이 포함된 경로는 이 안에서도 full이다. 경로의 정확한 단일 기준은 `.github/ci_scope.py`다. 이름 이동은 이전/새 경로를 모두 판단한다.
+
+| 범위 | quality | 실제 통합 검사 |
+| --- | --- | --- |
+| docs PR | 분류기 검사와 최종 판정, 제품 빌드 없음 | 생략 |
+| fast PR | JDK21·Wrapper·Spotless·단위/HTTP mock/구조 테스트·JAR 패키징 | DB·Redis·Mailpit과 브라우저 통합 생략 |
+| full PR | fast 검사 + 격리 PostgreSQL·MySQL·Redis·Mailpit 실제 통합 및 필수 인증 실행 감시 | 실제 Docker 인증·두 이메일 다중 탭 필수 |
+| main/develop push·수동 실행 | full | 전체 검사 |
+
+조회 도메인 안이어도 `/config/`와 Configuration/Config/Settings/DataSources/Connections Java 파일은 런타임·DB 연결 설정이므로 full이다.
+
+일반 PR은 2분 안팎을 목표로 하며 실제 시간은 Actions에서 측정한다. 목표를 달성했다고 가정하지 않는다. 로컬에서 변경한 사용 사례·실패 순서·필요한 실제 DB/동시성 검사를 수행할 책임은 유지한다. fast 성공은 실제 저장소 정합성이나 전체 인증 검증 성공을 뜻하지 않는다.
+
+최종 **`check`**는 `.github/ci_scope.py --check`에서 분류 결과와 실제 작업 결과를 대조한다. 선택된 작업 실패·취소·누락과 예상 밖 생략은 실패한다. fast에서 생략하도록 계획한 통합 검사만 생략을 허용한다. 같은 PR의 구버전 실행은 취소하고, main/develop 통합 실행은 취소하지 않는다.
+
+quality가 생성한 JAR은 full일 때 현재 workflow 실행의 `verified-backend-jar` 아티팩트로 전달한다. auth-regression은 그 JAR을 `ci-runtime` target에 복사하고 Java 컴파일·Maven 테스트를 반복하지 않는다. 이미지의 `org.opencontainers.image.revision` label로 현재 검사 커밋을 확인하며 다른 실행/커밋의 JAR을 대신 다운로드하지 않는다. 기본 Dockerfile의 마지막 production target은 독립 빌드 시 기존 Maven verify를 유지하고 두 target은 같은 JRE·UID·ENTRYPOINT를 사용한다. peer 이미지는 검사 도구에서 한 번만 빌드한다.
 
 상대 저장소는 `.github/auth-peer-revision`의 검토한 40자리 SHA를 checkout한다. PR 코드와 해당 peer의 조합이 검증 대상이다. 새 계약은 양쪽 PR과 배포 순서를 적고 pin을 함께 갱신한다. 임의로 최신 develop을 받아 통과 조합이 바뀌게 하지 않는다. 현재는 BE #35와 FE #43의 동시 배포가 필요하며, pin은 병합/배포 완료의 증거가 아니다.
 
-`tools/run-auth-ci.mjs`는 frontend가 소유한다. 실제 두 Dockerfile을 빌드하고 내부 Docker 네트워크의 MySQL·Redis·Mailpit·Spring과 Nginx를 사용한다. 매 실행마다 새 비밀번호·RSA 키를 만들고 DB/키 볼륨·컨테이너를 정리한다. 기존 로컬 서버·DB를 종료/삭제하지 않고 포트 충돌 시 실패한다. 일반 로컬 SMTP/.env/실계좌/유료 API를 사용하지 않는다. 두 검사 묶음은 새 인증 제한 namespace로 분리하며 운영 제한을 완화하지 않는다.
+`tools/run-auth-ci.mjs`는 frontend가 소유한다. 현재 저장소의 검증 산출물 이미지와 한 번 빌드한 peer 이미지를 사용하고 전용 Docker 네트워크의 MySQL·Redis·Mailpit·Spring과 Nginx를 사용한다. 매 실행마다 새 비밀번호·RSA 키를 만들고 DB/키 볼륨·컨테이너를 정리한다. 기존 로컬 서버·DB를 종료/삭제하지 않고 포트 충돌 시 실패한다. 일반 로컬 SMTP/.env/실계좌/유료 API를 사용하지 않는다. 두 검사 묶음은 새 인증 제한 namespace로 분리하며 운영 제한을 완화하지 않는다.
 
 인증 Playwright는 only·재시도·실패 trace를 허용하지 않고, 등록 테스트 수 및 실제 성공 수를 대조해 skip/expected failure/누락을 거부한다. 아티팩트에는 SHA·개수·시간·상태만 담은 `var/auth-ci/summary.json`만 올린다. 메일·복구 코드·쿠키·개인키·네트워크 trace·DOM 스냅샷을 업로드하지 않는다.
 
@@ -43,12 +58,12 @@ PR에는 대상 커밋/서로 맞춘 버전, 실제 실행 명령·환경·통�
 
 | 결함 | 실행 검사 | CI 경로 |
 | --- | --- | --- |
-| 다른 이메일 확인 쿠키가 가입·재설정 대상을 바꿈 | `PasskeyIntegrationTests`의 signup/reset 다중 대상 409와 증명 보존 | quality의 실제 MySQL/Redis/Mailpit Maven verify |
-| 만료/소모된 확인 권한, 중복 이메일·알 수 없는 계정 처리 | `PasskeyIntegrationTests`의 기존 계정·TTL·일회성 HTTP 검사 | quality |
-| JWT·회전·로그아웃·재사용·TTL 회귀 | `MemberIntegrationTests`, `RefreshGrantStoreTests` | quality |
-| 통합 환경 변수가 빠져 모든 실저장소 검사가 skip | `tools/check_auth_results.py`가 Surefire XML의 최소 수와 각 testcase 검사 | verify 직후 quality |
+| 다른 이메일 확인 쿠키가 가입·재설정 대상을 바꿈 | `PasskeyIntegrationTests`의 signup/reset 다중 대상 409와 증명 보존 | full quality의 실제 MySQL/Redis/Mailpit Maven verify |
+| 만료/소모된 확인 권한, 중복 이메일·알 수 없는 계정 처리 | `PasskeyIntegrationTests`의 기존 계정·TTL·일회성 HTTP 검사 | full quality |
+| JWT·회전·로그아웃·재사용·TTL 회귀 | `MemberIntegrationTests`, `RefreshGrantStoreTests` | full quality |
+| 통합 환경 변수가 빠져 모든 실저장소 검사가 skip | `tools/check_auth_results.py`가 Surefire XML의 최소 수와 각 testcase 검사 | full quality의 verify 직후 |
 | 검사 누락 감시기가 skip/빈 결과를 허용 | `tools/test_check_auth_results.py` | quality |
-| 서버 API 단독 정상이나 실제 브라우저/프록시 계약 실패 | peer FE의 Docker 인증 12개 이상·실제 다중 탭 2개 이상 | auth-regression |
+| 서버 API 단독 정상이나 실제 브라우저/프록시 계약 실패 | peer FE의 Docker 인증·세션 개인정보 DOM 회귀 15개 이상·실제 다중 탭 2개 이상 | auth-regression |
 | 알 수 없는 DB 오류 503 오분류·MVC 내부 오류 입력 오류화 | `DatabaseFailuresTests`, `GlobalExceptionHandlerTests` 등 global/error의 기존 회귀 | quality의 Maven verify |
 
 통합 결과 감시 최소 수는 PasskeyIntegration 17, MemberIntegration 18, RefreshGrantStore 8이다. 의도적으로 테스트를 통합/삭제하면 보호 조건을 잃지 않는 근거와 함께 이 기준을 리뷰한다.

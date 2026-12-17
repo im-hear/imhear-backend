@@ -128,4 +128,8 @@ CI와 Docker는 설치 단계만 최대3회 확인하고, 실제 verify는 한 �
 
 ## 결함 재발 방지 CI
 
-[검증 기준과 실행 표](docs/engineering/quality-gates.md)를 따른다. 최종 `check`는 기본 quality와 실제 Docker 인증·다중 탭 auth-regression 검사가 모두 성공해야 한다. 상대 저장소 버전은 `.github/auth-peer-revision`으로 고정한다. 자동 검사의 범위와 실제 기기/브랜치 보호 설정은 구분한다.
+[검증 기준과 실행 표](docs/engineering/quality-gates.md)를 따른다. 일반 PR은 서식·단위/HTTP·구조 검사와 JAR 패키징만 실행한다. 인증·권한·공통 설정·배포·의존성 변경은 실제 저장소 통합과 Docker 인증·다중 탭 검사를 추가한다. 문서 전용 PR은 제품 빌드를 생략한다. main/develop push와 수동 실행은 전체 검사다. 판정할 수 없는 변경은 전체 검사를 실행한다.
+
+full 검사는 quality에서 생성한 JAR을 같은 workflow의 아티팩트로 받아 `docker build --target ci-runtime`으로 재사용한다. 기본 `docker build .`는 기존 Maven verify를 포함한다. CI용 JAR 하나만 Docker 컨텍스트에 허용하고 다른 target 출력과 비밀 파일은 제외한다. 최종 `check`는 계획한 검사와 실제 결과가 일치해야 통과한다. 일반 PR 2분 안팎은 최적화 목표이며 측정 결과와 구분한다.
+
+로컬에서 변경 기능의 정상·실패 흐름을 검사하는 책임은 유지한다. 실제 보조기술·기기 인증·운영 부하와 GitHub 필수 체크 설정은 자동 검사 범위와 구분한다.

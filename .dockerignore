@@ -1,5 +1,6 @@
 .git
-target
+target/*
+!target/imhear-backend-0.0.1-SNAPSHOT.jar
 .env
 .env.*
 var
