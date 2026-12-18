@@ -144,3 +144,10 @@ Release PR 병합과 직접 push 모두 대상이다. PR 검사, `develop` push,
 게시 작업에서만 `GITHUB_TOKEN`에 `packages: write`를 부여한다.
 릴리스 후 Actions에서 `publish` 성공을 확인하고 GitHub Packages에서 SHA와 `latest`가
 같은 이미지 digest를 가리키는지 확인한다. EC2에서의 이미지 다운로드와 서버 재시작은 별도 단계다.
+
+## EC2 백엔드 자동 배포
+
+`main` push의 전체 검증과 이미지 게시가 성공하면 `ci.yml`이 같은 커밋의
+[`cd.yml`](.github/workflows/cd.yml)을 호출한다. 기본값은 비활성이다.
+[초기 설정과 복구 절차](deploy/README.md)를 완료한 뒤 저장소 변수
+`BACKEND_CD_ENABLED=true`로 활성화한다. PR, develop, 수동 CI 실행은 배포하지 않는다.
