@@ -21,6 +21,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - run: python3 -m unittest discover -s .github -p test_ci_scope.py
+      - run: python3 -m unittest discover -s deploy -p test_deploy.py
       - id: select
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
