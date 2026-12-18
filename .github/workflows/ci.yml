@@ -4,18 +4,236 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
-  check:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github -p test_ci_scope.py
+      - id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/ci_scope.py
+  quality:
+    timeout-minutes: 15
+    needs: scope
+    if: needs.scope.outputs.mode != 'docs'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
-      - run: chmod +x mvnw
-      - run: ./mvnw -B -ntp verify
-      - run: docker build -t imhear-backend:ci .
+      - name: Check Maven Wrapper bootstrap retries
+        run: sh tools/test-maven-bootstrap.sh
+      - name: Bootstrap Maven Wrapper
+        timeout-minutes: 3
+        run: |
+          chmod +x mvnw
+          sh .mvn/bootstrap-maven.sh
+      - name: Prepare isolated documents PostgreSQL
+        if: needs.scope.outputs.mode == 'full'
+        shell: bash
+        run: |
+          owner_password=$(openssl rand -hex 24)
+          reader_password=$(openssl rand -hex 24)
+          echo "::add-mask::$owner_password"
+          echo "::add-mask::$reader_password"
+          export POSTGRES_PASSWORD="$owner_password"
+          docker run -d --name imhear-documents-ci \
+            -e POSTGRES_DB=imhear_documents_test -e POSTGRES_USER=documents_ci \
+            -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17.12
+          for attempt in {1..30}; do
+            if docker exec imhear-documents-ci pg_isready -h 127.0.0.1 -U documents_ci -d imhear_documents_test; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec -i imhear-documents-ci psql -X -v ON_ERROR_STOP=1 \
+            -U documents_ci -d imhear_documents_test -v reader_password="$reader_password" <<'SQL'
+          CREATE ROLE documents_reader LOGIN PASSWORD :'reader_password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+          SQL
+          {
+            echo "DOCUMENTS_INTEGRATION=true"
+            echo "DOCUMENTS_TEST_URL=jdbc:postgresql://127.0.0.1:5432/imhear_documents_test"
+            echo "DOCUMENTS_TEST_OWNER_USER=documents_ci"
+            echo "DOCUMENTS_TEST_OWNER_PASSWORD=$owner_password"
+            echo "DOCUMENTS_TEST_READER_USER=documents_reader"
+            echo "DOCUMENTS_TEST_READER_PASSWORD=$reader_password"
+          } >> "$GITHUB_ENV"
+      - name: Prepare isolated member MySQL Redis and mail
+        if: needs.scope.outputs.mode == 'full'
+        shell: bash
+        run: |
+          owner_password=$(openssl rand -hex 24)
+          member_password=$(openssl rand -hex 24)
+          redis_password=$(openssl rand -hex 24)
+          echo "::add-mask::$owner_password"
+          echo "::add-mask::$member_password"
+          echo "::add-mask::$redis_password"
+          export MYSQL_ROOT_PASSWORD="$owner_password" MYSQL_PASSWORD="$member_password"
+          docker run -d --name imhear-member-ci -e MYSQL_ROOT_PASSWORD -e MYSQL_PASSWORD \
+            -e MYSQL_DATABASE=imhear_member_test -e MYSQL_USER=imhear_member \
+            -p 127.0.0.1:13316:3306 mysql:8.4
+          docker run -d --name imhear-member-redis-ci -p 127.0.0.1:16389:6379 \
+            redis:7.2-alpine redis-server --save "" --appendonly no --requirepass "$redis_password"
+          docker run -d --name imhear-member-mail-ci -p 127.0.0.1:11035:1025 \
+            -p 127.0.0.1:18035:8025 axllent/mailpit:v1.34.1
+          ready=false
+          for attempt in {1..60}; do
+            if docker exec imhear-member-ci mysqladmin ping -h 127.0.0.1 --silent; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+          {
+            echo "MEMBER_INTEGRATION=true"
+            echo "MEMBER_DB_PASSWORD=$member_password"
+            echo "MEMBER_REDIS_PASSWORD=$redis_password"
+            echo "MEMBER_MAIL_PORT=11035"
+          } >> "$GITHUB_ENV"
+      - name: Verify and package once
+        run: ./mvnw -B -ntp verify
+        env:
+          MEMBER_INTEGRATION: ${{ needs.scope.outputs.mode == 'full' && 'true' || 'false' }}
+          DOCUMENTS_INTEGRATION: ${{ needs.scope.outputs.mode == 'full' && 'true' || 'false' }}
+      - run: python3 -m unittest discover -s tools -p test_check_auth_results.py -v
+      - run: python3 tools/check_auth_results.py
+        if: needs.scope.outputs.mode == 'full'
+      - name: Save verified application JAR
+        if: needs.scope.outputs.mode == 'full'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-backend-jar
+          path: target/imhear-backend-0.0.1-SNAPSHOT.jar
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove isolated test database
+        if: always() && needs.scope.outputs.mode == 'full'
+        run: docker rm -f imhear-documents-ci imhear-member-ci imhear-member-redis-ci imhear-member-mail-ci || true
+  auth-regression:
+    needs: [scope, quality]
+    if: needs.scope.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Restore verified application JAR
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-backend-jar
+          path: target
+      - name: Assemble current backend image without rebuilding Java
+        run: docker build --target ci-runtime --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t imhear-backend:ci .
+      - name: Read reviewed peer revision
+        id: peer
+        shell: bash
+        run: |
+          revision=$(cat .github/auth-peer-revision)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: im-hear/imhear-frontend
+          ref: ${{ steps.peer.outputs.revision }}
+          path: .auth-peer
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .auth-peer/.node-version
+          cache: npm
+          cache-dependency-path: .auth-peer/package-lock.json
+      - run: npm ci
+        working-directory: .auth-peer
+      - run: npm run test:ci-tools
+        working-directory: .auth-peer
+      - run: npx playwright install --with-deps chromium
+        working-directory: .auth-peer
+      - name: Test built Nginx Spring authentication and shared-cookie tabs
+        run: node .auth-peer/tools/run-auth-ci.mjs .auth-peer .
+        env:
+          AUTH_CI_BACKEND_IMAGE: imhear-backend:ci
+      # Export no mail, keys, raw network trace or DOM snapshots.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: authentication-gate-summary
+          path: .auth-peer/var/auth-ci/summary.json
+          if-no-files-found: error
+          retention-days: 7
+  check:
+    if: always()
+    needs: [scope, quality, auth-regression]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require all selected checks
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          MODE: ${{ needs.scope.outputs.mode }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          AUTH_RESULT: ${{ needs.auth-regression.result }}
+        run: python3 .github/ci_scope.py --check
+
+  publish:
+    needs: [scope, check]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'im-hear/imhear-backend' &&
+      needs.scope.outputs.mode == 'full' && needs.check.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/im-hear/imhear-backend
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-backend-jar
+          path: target
+      - name: Build release image from the verified JAR
+        run: |
+          docker build --target ci-runtime \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$GITHUB_SHA" .
+      - name: Publish commit and update latest only for the current main tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$IMAGE:$GITHUB_SHA"
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi

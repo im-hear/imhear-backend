@@ -2,7 +2,7 @@
 
 ## 구조와 구현 방식
 
-[구조·모듈 기준](architecture.md)은 신규 코드 위치·상태 소유권·영속성 선택의 기본값이다.
+[도메인별 계층·영속성 기준](architecture.md)은 backend 패키지 배치와 계층 책임의 단일 기준이다. 신규 기능·클래스 추가·패키지 이동·구조 리뷰를 시작할 때 먼저 읽는다.
 [예외처리 기준](error-handling.md)은 오류 분류·응답·재시도·로그·사용자 안내의 공통 계약이다.
 기존 코드의 전환은 소비자 호환성과 회귀 검증을 포함한 작은 PR로 진행한다.
 
@@ -11,13 +11,14 @@
 - 한 줄에 여러 문장을 붙이지 않고, 조건 분기에는 중괄호를 쓴다. 주석은 처리 이유·경계·실패 정책만 짧게 남긴다.
 
 - Java·Spring Boot·Maven 버전과 의존성은 pom.xml·Wrapper·CI를 기준으로 한다. 문서에 적힌 미래 스택을 설치된 기능으로 간주하지 않는다.
-- com.imhear.backend 아래를 market/user/trading/notification 등 실제 도메인별로 나눈다.
-  도메인 안에서 Controller → Application Service → Domain/Repository의 책임을 구분한다. 빈 계층을 미리 만들지 않는다.
-- Controller는 인증 컨텍스트·입력·HTTP 변환, Service는 사용 사례와 트랜잭션, Domain은 상태 전이·불변 조건, Repository/Adapter는 저장·외부 호출을 맡는다.
+- 새 도메인은 com.imhear.backend.domain.{기능명} 아래에 두고 controller/service/repository/domain/dto/exception/config 중 필요한 역할만 만든다. 요청은 Controller → Service → Repository, 업무 판단은 Service → Domain으로 연결한다.
+- 공통 설정·오류·실제 공통 객체는 global/config·error·common에 둔다. 도메인 전용 설정과 DTO는 해당 도메인에 유지한다.
+- 기존 구조의 전환은 architecture.md의 단계적 적용 절차를 따른다. 패키지 이동과 동작/계약 변경을 구분하고, 요청된 담당 범위·기존 API/오류/SSE 동작을 보존한다.
 - 생성자 주입을 쓴다. Spring singleton Bean은 요청별 사용자·주문·잔고를 필드에 보관하지 않는다.
 - 요청·응답 DTO와 영속 엔티티를 구분한다. 불변 DTO에는 record를 우선 검토한다. Builder는 인자가 많고 의미가 분명할 때 쓰며 유효하지 않은 객체 생성을 허용하지 않는다.
 - 신규 업무 영속성은 [JPA 기본·MyBatis 선택 기준](architecture.md)에 따라 구현하며 명시적 연관관계·조회 범위·N+1·fetch 계획을 확인한다.
   엔티티의 equals/hashCode/toString에 지연 로딩 관계를 무작정 넣거나 @Data로 가변 상태를 전부 열지 않는다.
+- 업무 거절은 HTTP 없는 BusinessException과 도메인별 BusinessErrorCode로 표현하고, controller/config의 ApiProblemCatalog Bean으로 중앙 HTTP 매핑을 등록한다. 상세 사용·입력 검증·미등록/중복 코드 처리는 [공통 예외처리 사용법](backend-exceptions.md)을 따른다.
 - 공개 오류 응답은 상태 코드·안정된 오류 코드·사용자가 취할 행동을 구분한다. 내부 예외·SQL·개인정보는 응답에 노출하지 않는다.
 
 ## 모의주문·잔고·원장
@@ -52,17 +53,21 @@
 
 ## 인증과 개인정보
 
-- 최신 요구사항의 이메일·비밀번호 가입/복구와 선택적 패스키 등록·기본 로그인 흐름을 따른다.
-  카카오 로그인 등 별도 정책을 임의로 기본 인증으로 바꾸지 않는다.
+- 기본 가입은 이메일 소유 확인 + 비밀번호(8~128자)다. 패스키는 가입 후 선택 등록하며 비밀번호·기기 로그인을 함께 제공한다. [패스키 계약](../passkey-auth.md)을 따른다.
+  비밀번호 재설정은 기존 패스키를 변경하지 않는다. 패스키 교체는 이메일 + 복구 코드를 요구하고, 소셜 로그인은 일반 가입 폼에 넣지 않는다.
 - 비밀번호는 요구된 Argon2id와 검증된 라이브러리를 사용한다. 해시 파라미터·시도 제한·로그 정책을 명시한다.
-- Spring Security와 서버 세션을 사용한다. 세션 ID 회전, Secure/HttpOnly/SameSite 쿠키,
-  상태 변경 CSRF 보호, 명시적 CORS, 로그아웃·복구 시 세션 무효화를 확인한다.
-- 이메일 인증/복구 토큰과 WebAuthn challenge는 용도·사용자/세션·만료에 묶어 일회 처리한다.
+- Spring Security Resource Server + RSA JWT Access Token·불투명 Refresh Token을 사용한다. 상세 계약은 [회원 인증 API·토큰 관리](../member-auth.md)를 따른다. Servlet 세션을 로그인 증명으로 다시 도입하지 않는다.
+- Access Token은 프런트 메모리·Authorization Bearer, Refresh Token은 HttpOnly·Secure·SameSite=Strict 쿠키에 보관한다. localStorage·URL·로그·서비스워커 캐시에 인증 토큰을 저장하지 않는다.
+- 기본 TTL은 Access 5분·Refresh 미사용 30분·절대 로그인 8시간이며 검증된 설정값으로 관리한다. Redis에는 Refresh 해시만 보관하고 Lua로 원자 회전·재사용 탐지·TTL·폐기를 처리한다. 로그아웃/재사용 탐지 후 기존 JWT도 즉시 거절한다.
+- RS256·kid allowlist·iss/aud/typ·필수 식별자/시각을 검증한다. 검증 키 교체·개인키 유출·Redis 소실 시 복구 절차를 문서화한다. 키를 앱 기동 시 자동 생성하지 않는다.
+- 상태 변경 CSRF·명시적 CORS·쿠키 prefix 정책을 유지한다. Refresh 요청은 클라이언트 단일 실행으로 조정하며 응답 유실 후 같은 토큰을 자동 재전송하지 않는다.
+- JWT 서명·만료·재사용·동시 회전·다른 사용자 폐기·로그아웃·키 교체·TTL·인증 저장소 장애를 실제 경계에서 검사한다. 계정 정지·비밀번호 복구 기능을 추가할 때에는 해당 회원의 모든 토큰 연결도 폐기한다.
+- 이메일 인증/복구 토큰과 WebAuthn challenge는 용도·사용자/발급 브라우저·만료에 묶어 일회 처리한다.
   재발급·재사용·경쟁 요청·계정 존재 여부 노출을 확인한다.
 - 패스키는 검증된 WebAuthn 구현으로 origin·RP ID·challenge·서명·UV·credential 소유권을 검증한다.
   개인키·생체정보·기기 PIN은 서버가 수집하지 않는다. 패스키 추가/삭제·복구에는 최근 재인증과 알림 정책을 적용한다.
 - 기기 OS 인증을 지문 전용 또는 실명 본인확인으로 표현하지 않는다.
-  패스키 취소·미지원·분실 때 이메일 로그인/복구 대안을 유지한다.
+  패스키 취소·미지원은 명시적으로 안내하고, 분실은 이메일 + 복구 코드 경로를 제공한다. 이메일 단독 복구로 낮추지 않는다.
 
 ## 알림·SSE·운영
 
@@ -90,3 +95,17 @@
 동시성·트랜잭션·금액/제약·Outbox는 실제 MySQL과 필요한 Redis를 이용한 통합 테스트로 확인한다.
 H2나 모든 Repository를 mock한 테스트만으로 MySQL 잠금·정합성을 검증했다고 쓰지 않는다.
 검사는 README의 Maven verify와 CI를 따른다. 문서 전용 변경은 링크·서식·규칙 충돌을 확인한다.
+
+## 결함 재발 방지와 완료 판정
+
+[검증·회귀·CI 기준](quality-gates.md)을 구현 전과 완료 전에 적용한다. 보호 조건과 실패 순서를 먼저 정하고, 반복 결함은 실제 경계의 회귀 테스트와 CI 실행으로 연결한다. 구현자 가정을 그대로 복제한 mock만으로 다중 탭·동시성·DB·배포를 검증했다고 쓰지 않는다. 수정한 소비자 fixture와 호출자·Docker 프록시도 확인한다.
+
+최종 `check`는 [검증 기준](quality-gates.md)의 변경 범위별 필수 검사와 실제 결과를 대조한다. skip/only/재시도/continue-on-error로 필수 인증 검사를 통과시키지 않는다. PR에는 검사 환경·명령·대상 버전·개수·미검증 범위를 남기고 전체 검증/보안 무결성을 근거 없이 주장하지 않는다. 팀원 리뷰와 실제 기기 검수는 별도다.
+
+금융 기능은 정합성·무결성·멱등성·신뢰성을 우선한다. 위 검증 기준의 금융 보장 표에 따라 DB 제약·트랜잭션·중복 처리·장애 복구의 실제 보장 범위와 실패 주입 검사를 정한다. 일회 인증·Outbox·Kafka 도입 사실을 종단 멱등성/무손실의 증거로 대신하지 않는다. 미구현 기능과 측정하지 않은 수치는 포트폴리오 실적으로 적지 않는다.
+
+## 변경 위험에 맞춘 빠른 CI
+
+일반 코드 PR은 `fast`의 서식·단위/HTTP·구조 검사와 JAR 패키징을 실행한다. 인증·권한·공통/배포 설정·의존성 변경과 판정 불가 변경은 `full`로 실제 DB·Docker 인증·다중 탭 검사를 요구한다. 문서 전용 PR은 제품 빌드를 생략하고 main/develop 통합·수동 실행은 full이다. 세부 경로와 계획된 생략은 위 검증 기준과 `.github/ci_scope.py`를 따른다.
+
+로컬에서 변경 기능의 실패·경합·DB 제약을 확인하고 실행 범위를 PR에 적는다. fast CI를 전체 통합 검증으로 표현하지 않는다. full에서는 quality의 검증 JAR로 현재 이미지의 ci-runtime target을 조립해 중복 Java 빌드를 피한다. 빌드 재사용은 같은 실행/커밋의 산출물에 한정한다. 일반 PR 2분 안팎은 측정할 목표이며 보장 수치가 아니다.

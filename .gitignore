@@ -6,3 +6,7 @@ build/
 .gradle/
 out/
 .idea/
+
+var/
+.auth-peer/
+__pycache__/
