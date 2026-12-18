@@ -133,3 +133,14 @@ CI와 Docker는 설치 단계만 최대3회 확인하고, 실제 verify는 한 �
 full 검사는 quality에서 생성한 JAR을 같은 workflow의 아티팩트로 받아 `docker build --target ci-runtime`으로 재사용한다. 기본 `docker build .`는 기존 Maven verify를 포함한다. CI용 JAR 하나만 Docker 컨텍스트에 허용하고 다른 target 출력과 비밀 파일은 제외한다. 최종 `check`는 계획한 검사와 실제 결과가 일치해야 통과한다. 일반 PR 2분 안팎은 최적화 목표이며 측정 결과와 구분한다.
 
 로컬에서 변경 기능의 정상·실패 흐름을 검사하는 책임은 유지한다. 실제 보조기술·기기 인증·운영 부하와 GitHub 필수 체크 설정은 자동 검사 범위와 구분한다.
+
+## 백엔드 이미지 게시
+
+`main` push에서 전체 CI의 `check`가 성공하면 `publish`가 같은 실행의 검증된 JAR로
+`ci-runtime` 이미지를 만들어 `ghcr.io/im-hear/imhear-backend:<전체 커밋 SHA>`로 게시한다.
+게시 시점에 해당 커밋이 `main`의 최신 커밋이면 `latest`도 갱신한다.
+Release PR 병합과 직접 push 모두 대상이다. PR 검사, `develop` push, 수동 실행에서는 게시하지 않는다.
+
+게시 작업에서만 `GITHUB_TOKEN`에 `packages: write`를 부여한다.
+릴리스 후 Actions에서 `publish` 성공을 확인하고 GitHub Packages에서 SHA와 `latest`가
+같은 이미지 digest를 가리키는지 확인한다. EC2에서의 이미지 다운로드와 서버 재시작은 별도 단계다.
