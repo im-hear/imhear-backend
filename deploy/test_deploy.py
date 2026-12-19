@@ -1,5 +1,6 @@
 """Run the SSM document's actual Bash with isolated fake EC2 commands."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,10 @@ SCRIPT = textwrap.dedent(STACK.split("runCommand:\n                - |\n")[1].sp
 SHA = "a" * 40
 OLD = "b" * 64
 BACKUP = "rollback-" + OLD
+
+IMAGE = "ghcr.io/im-hear/imhear-backend"
+STALE = "d" * 40
+STALE_BACKUP = "rollback-" + "e" * 64
 
 FAKES = """
 mountpoint() { [[ $scenario != unmounted ]]; }
@@ -51,6 +56,17 @@ docker() {
       esac ;;
     inspect) echo '[{"Image":"sha256:OLD_ID"}]' ;;
     image)
+      case "$2" in
+        ls)
+          [[ $scenario != list_error ]] || return 1
+          cat images
+          return ;;
+        rm)
+          [[ $scenario != rm_error ]]
+          return ;;
+        inspect) ;;
+        *) return 1 ;;
+      esac
       if [[ $scenario == duplicate ]]; then
         echo '[{"Id":"sha256:OLD_ID"}]'
       else
@@ -69,6 +85,19 @@ class Deployment(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "active").write_text("old")
+            rows = [
+                (IMAGE, SHA, "c"), (IMAGE, "f" * 40, "c"),
+                (IMAGE, BACKUP, "b"), (IMAGE, "b" * 40, "b"),
+                (IMAGE, "latest", "e"), (IMAGE, "manual", "e"),
+                ("other/backend", STALE, "e"),
+                (IMAGE, STALE, "e"), (IMAGE, STALE_BACKUP, "e"),
+            ]
+            listing = "".join(json.dumps({"Repository": repo, "Tag": name,
+                                          "ID": "sha256:" + digit * 64}) + "\n"
+                              for repo, name, digit in rows)
+            if scenario == "invalid_listing":
+                listing += "invalid"
+            (root / "images").write_text(listing)
             (root / "calls").touch()
             (root / "deployments").touch()
             (root / "state").mkdir()
@@ -87,10 +116,23 @@ class Deployment(unittest.TestCase):
                 self.assertIn("pull ghcr.io/im-hear/imhear-backend:" + SHA, (root / "calls").read_text())
                 self.assertEqual((root / "state/previous").read_text().strip(),
                                  "ghcr.io/im-hear/imhear-backend:" + BACKUP)
+            calls = (root / "calls").read_text().splitlines()
+            cleanup = [line for line in calls if line.startswith(("image ls", "image rm"))]
+            expected = []
+            if deployments == [SHA] and code == 0:
+                expected.append(f"image ls --no-trunc --filter reference={IMAGE}:* --format json")
+                if scenario not in ("list_error", "invalid_listing"):
+                    expected.append(f"image rm --no-prune {IMAGE}:{STALE} {IMAGE}:{STALE_BACKUP}")
+            self.assertEqual(cleanup, expected)
             return result.stdout
 
     def test_healthy(self):
         self.run_case("ok", 0, [SHA], SHA)
+
+    def test_cleanup_failure_does_not_fail_release(self):
+        for case in ("list_error", "invalid_listing", "rm_error"):
+            with self.subTest(case=case):
+                self.assertIn("Warning:", self.run_case(case, 0, [SHA], SHA))
 
     def test_same_image_does_not_restart(self):
         self.run_case("duplicate", 0, [], SHA)

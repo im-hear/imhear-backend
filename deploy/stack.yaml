@@ -133,6 +133,28 @@ Resources:
                       chown --reference=.env "$tmp" &&
                       mv -f "$tmp" .env
                   }
+                  cleanup_images() {
+                    local refs
+                    refs=$(timeout 10 docker image ls --no-trunc --filter "reference=$image:*" --format json |
+                      python3 -c '
+                  import json, re, sys
+                  repo, current, previous = sys.argv[1:]
+                  for line in sys.stdin:
+                      row = json.loads(line)
+                      tag, image_id = row["Tag"], row["ID"]
+                      if row["Repository"] != repo or image_id in (current, previous):
+                          continue
+                      if not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+                          sys.exit("Unexpected image ID")
+                      if re.fullmatch(r"[a-f0-9]{40}|rollback-[a-f0-9]{64}", tag):
+                          print(repo + ":" + tag)
+                  ' "$image" "$new" "$old") || return 1
+                    [[ -n "$refs" ]] || return 0
+                    local ref
+                    local -a targets=()
+                    while IFS= read -r ref; do targets+=("$ref"); done <<< "$refs"
+                    timeout 20 docker image rm --no-prune "${targets[@]}" >/dev/null
+                  }
                   "${compose[@]}" config -q
                   id=$("${compose[@]}" ps -q backend)
                   [[ -n "$id" ]] || { echo 'Bootstrap a healthy backend first'; exit 1; }
@@ -141,6 +163,7 @@ Resources:
                   [[ "$old" =~ ^sha256:[a-f0-9]{64}$ ]]
                   timeout 240 docker pull "$image:$sha"
                   new=$(docker image inspect "$image:$sha" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["Id"])')
+                  [[ "$new" =~ ^sha256:[a-f0-9]{64}$ ]]
                   if [[ "$old" == "$new" ]]; then
                     persist "$sha"
                     echo "Already running $sha"
@@ -151,6 +174,7 @@ Resources:
                   echo "$image:$backup" > "$state/previous"
                   if activate "$sha" && persist "$sha"; then
                     echo "Healthy release $sha"
+                    cleanup_images || echo "Warning: backend image cleanup incomplete"
                     exit 0
                   fi
                   echo "Release failed, restoring $backup"
