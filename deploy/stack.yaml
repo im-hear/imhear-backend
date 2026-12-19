@@ -1,0 +1,195 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ImHear backend release via a constrained SSM command (Seoul)
+Parameters:
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+  CreateGitHubProvider:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  CreateInstanceProfile:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+Conditions:
+  NewProvider: !Equals [!Ref CreateGitHubProvider, 'true']
+  NewProfile: !Equals [!Ref CreateInstanceProfile, 'true']
+Resources:
+  Provider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: NewProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Condition: NewProfile
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: NewProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !Sub arn:aws:iam::${AWS::AccountId}:policy/ImHear-Backend-CD-Boundary
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - NewProvider
+                - !Ref Provider
+                - !Sub arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:im-hear@361763903/imhear-backend@1473854504:ref:refs/heads/main
+      Policies:
+        - PolicyName: DeployBackend
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/${Command}
+                  - !Sub arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+  Command:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: ImHear-DeployBackend
+      DocumentType: Command
+      DocumentFormat: YAML
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: '2.2'
+        description: Replace only the backend and restore the healthy local image on failure
+        parameters:
+          Commit:
+            type: String
+            allowedPattern: '^[0-9a-f]{40}$'
+          Sequence:
+            type: String
+            allowedPattern: '^[1-9][0-9]{0,14}$'
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: '840'
+              runCommand:
+                - |
+                  exec /bin/bash -s -- '{{ Commit }}' '{{ Sequence }}' <<'DEPLOY'
+                  set -euo pipefail
+                  umask 077
+                  export HOME=/root
+                  sha=$1
+                  sequence=$2
+                  [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sequence" =~ ^[1-9][0-9]{0,14}$ ]] || exit 1
+                  mountpoint -q /data
+                  cd /opt/imhear/infra
+                  state=/var/lib/imhear-backend
+                  mkdir -p "$state"
+                  exec 9>"$state/lock"
+                  flock -n 9 || { echo 'Deployment already active'; exit 1; }
+                  if [[ -f "$state/sequence" ]] && (( sequence < $(cat "$state/sequence") )); then
+                    echo 'Rejected stale run'
+                    exit 1
+                  fi
+                  echo "$sequence" > "$state/sequence.tmp"
+                  mv "$state/sequence.tmp" "$state/sequence"
+                  image=ghcr.io/im-hear/imhear-backend
+                  compose=(docker compose --profile backend)
+                  healthy() {
+                    curl -fsS --max-time 5 http://127.0.0.1:8080/actuator/health |
+                      python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "UP")'
+                  }
+                  activate() {
+                    BACKEND_TAG="$1" timeout 260 "${compose[@]}" up -d --no-deps --pull never --wait --wait-timeout 240 backend &&
+                      healthy
+                  }
+                  persist() {
+                    local tmp
+                    tmp=$(mktemp .env.XXXXXX) &&
+                      sed '/^BACKEND_TAG=/d' .env > "$tmp" &&
+                      printf '\nBACKEND_TAG=%s\n' "$1" >> "$tmp" &&
+                      chown --reference=.env "$tmp" &&
+                      mv -f "$tmp" .env
+                  }
+                  cleanup_images() {
+                    local refs
+                    refs=$(timeout 10 docker image ls --no-trunc --filter "reference=$image:*" --format json |
+                      python3 -c '
+                  import json, re, sys
+                  repo, current, previous = sys.argv[1:]
+                  for line in sys.stdin:
+                      row = json.loads(line)
+                      tag, image_id = row["Tag"], row["ID"]
+                      if row["Repository"] != repo or image_id in (current, previous):
+                          continue
+                      if not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+                          sys.exit("Unexpected image ID")
+                      if re.fullmatch(r"[a-f0-9]{40}|rollback-[a-f0-9]{64}", tag):
+                          print(repo + ":" + tag)
+                  ' "$image" "$new" "$old") || return 1
+                    [[ -n "$refs" ]] || return 0
+                    local ref
+                    local -a targets=()
+                    while IFS= read -r ref; do targets+=("$ref"); done <<< "$refs"
+                    timeout 20 docker image rm --no-prune "${targets[@]}" >/dev/null
+                  }
+                  "${compose[@]}" config -q
+                  id=$("${compose[@]}" ps -q backend)
+                  [[ -n "$id" ]] || { echo 'Bootstrap a healthy backend first'; exit 1; }
+                  healthy
+                  old=$(docker inspect "$id" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["Image"])')
+                  [[ "$old" =~ ^sha256:[a-f0-9]{64}$ ]]
+                  timeout 240 docker pull "$image:$sha"
+                  new=$(docker image inspect "$image:$sha" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["Id"])')
+                  [[ "$new" =~ ^sha256:[a-f0-9]{64}$ ]]
+                  if [[ "$old" == "$new" ]]; then
+                    persist "$sha"
+                    echo "Already running $sha"
+                    exit 0
+                  fi
+                  backup="rollback-${old#sha256:}"
+                  docker tag "$old" "$image:$backup"
+                  echo "$image:$backup" > "$state/previous"
+                  if activate "$sha" && persist "$sha"; then
+                    echo "Healthy release $sha"
+                    cleanup_images || echo "Warning: backend image cleanup incomplete"
+                    exit 0
+                  fi
+                  echo "Release failed, restoring $backup"
+                  if activate "$backup" && persist "$backup"; then
+                    echo 'Rollback healthy'
+                    exit 1
+                  fi
+                  echo 'CRITICAL: rollback failed, manual intervention required'
+                  exit 2
+                  DEPLOY
+Outputs:
+  RoleArn:
+    Value: !GetAtt DeployRole.Arn
+  Target:
+    Value: !Ref InstanceId
+  InstanceProfile:
+    Condition: NewProfile
+    Value: !Ref Profile
