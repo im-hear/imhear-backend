@@ -36,6 +36,12 @@ DB 마이그레이션, 회원 인증 활성화, 외부 트래픽 전환은 포�
    main 보호와 워크플로우 리뷰를 유지한다. SSM 문서는 root로 실행된다.
    문서 변경은 별도 스택 업데이트 후 적용된다. main 병합만으로 문서가 바뀌지 않는다.
 
+## 기동 대기 시간
+
+INFRA 수동 배포와 동일하게 배포와 복구 모두 Compose에서 최대 240초를 기다린다.
+외부 명령 제한은 260초다. SSM 실행 한도 840초 중 이미지 다운로드 240초와
+교체·복구 각 260초를 합하면 760초다. 나머지 80초에는 사전 검사와 헬스 확인 등도 포함된다.
+
 ## 검증
 
 - 로컬에서 `python3 -B -m unittest discover -s deploy -p test_deploy.py`로 명령을 모의 검증한다.
@@ -79,7 +85,7 @@ sudo docker image inspect --format '{{.Id}}' "$previous"
 
 ```bash
 mountpoint /data &&
-sudo docker compose up -d --no-deps --pull never --wait --wait-timeout 135 backend &&
+sudo docker compose up -d --no-deps --pull never --wait --wait-timeout 240 backend &&
 curl -fsS http://127.0.0.1:8080/actuator/health
 ```
 

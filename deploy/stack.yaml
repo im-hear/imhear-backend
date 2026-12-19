@@ -122,7 +122,7 @@ Resources:
                       python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "UP")'
                   }
                   activate() {
-                    BACKEND_TAG="$1" timeout 180 "${compose[@]}" up -d --no-deps --pull never --wait --wait-timeout 135 backend &&
+                    BACKEND_TAG="$1" timeout 260 "${compose[@]}" up -d --no-deps --pull never --wait --wait-timeout 240 backend &&
                       healthy
                   }
                   persist() {

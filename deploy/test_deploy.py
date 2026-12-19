@@ -17,7 +17,13 @@ FAKES = """
 mountpoint() { [[ $scenario != unmounted ]]; }
 flock() { [[ $scenario != locked ]]; }
 chown() { :; }
-timeout() { shift; "$@"; }
+timeout() {
+  if [[ $2 == docker && $3 == compose ]]; then
+    [[ $1 == 260 ]] || return 1
+  fi
+  shift
+  "$@"
+}
 curl() {
   local active
   active=$(cat active)
@@ -37,7 +43,7 @@ docker() {
         config) return 0 ;;
         ps) echo backend-id ;;
         up)
-          [[ "$*" == *"--no-deps --pull never --wait --wait-timeout 135 backend" ]] || return 1
+          [[ "$*" == *"--no-deps --pull never --wait --wait-timeout 240 backend" ]] || return 1
           echo "$BACKEND_TAG" > active
           echo "$BACKEND_TAG" >> deployments
           [[ $scenario != timeout || "$BACKEND_TAG" != "$sha" ]] ;;
