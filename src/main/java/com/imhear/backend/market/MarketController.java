@@ -25,7 +25,10 @@ class MarketController {
     }
 
     @GetMapping("/quotes/{symbol}")
-    @Operation(summary = "종목 현재가 조회", description = "Redis를 먼저 읽고 캐시 누락·장애 시 MySQL로 조회합니다. 전일 종가와 등락은 아직 제공하지 않습니다.")
+    @Operation(
+            summary = "종목 현재가 조회",
+            description =
+                    "Redis를 먼저 읽고 캐시 누락·장애 시 MySQL로 조회합니다. 직전 거래일 종가와 등락을 함께 제공합니다. 전일 종가를 확인할 수 없으면 등락은 null이며 previousCloseStatus로 사유를 구분합니다.")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "원천 시각과 상태를 포함한 최근 수신 시세"),
         @ApiResponse(
@@ -49,7 +52,7 @@ class MarketController {
     @Operation(
             summary = "종목 현재가 DB 스냅샷 조회",
             description =
-                    "Redis를 사용하지 않고 MySQL 최신가를 조회합니다. 복구 시 orderKey를 비교하며, REST 보완 시세는 sourceEventId/orderKey가 null입니다. DB 장애 시 캐시로 대체하지 않습니다.")
+                    "Redis를 사용하지 않고 MySQL 최신가를 조회합니다. 복구 시 orderKey를 비교하며, REST 보완 시세는 sourceEventId/orderKey가 null입니다. 현재가 DB 장애 시 캐시로 대체하지 않습니다. 전일 종가 조회 결과는 previousCloseStatus로 구분합니다.")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "DB 기준 최근 수신 시세"),
         @ApiResponse(
@@ -66,7 +69,7 @@ class MarketController {
                 content = @Content(schema = @Schema(implementation = MarketData.ApiError.class)))
     })
     MarketData.Quote snapshot(@Parameter(description = "KRX 종목 코드", example = "005930") @PathVariable String symbol) {
-        return service.snapshot(symbol);
+        return service.snapshotWithChange(symbol);
     }
 
     @GetMapping("/bars/{symbol}")

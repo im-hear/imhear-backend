@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.imhear.backend.market.MarketData;
 import com.imhear.backend.market.MarketService;
 import com.imhear.backend.market.events.QuoteEventStore;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.URI;
@@ -205,7 +206,8 @@ class QuoteStreamHttpTests {
                 emptyStore,
                 new com.imhear.backend.market.MarketSettings("live-kiwoom-paper", 30, false),
                 java.time.Clock.systemUTC(),
-                tools.jackson.databind.json.JsonMapper.builder().build());
+                tools.jackson.databind.json.JsonMapper.builder().build(),
+                new SimpleMeterRegistry());
         when(market.snapshot("005930")).thenAnswer(call -> realMarket.snapshot("005930"));
         var missing = client.send(request("005930"), HttpResponse.BodyHandlers.ofString());
         assertEquals(404, missing.statusCode());

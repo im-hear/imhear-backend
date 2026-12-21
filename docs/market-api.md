@@ -1,7 +1,7 @@
 # 파이프라인 시세 읽기 API v1
 
-연결 이슈: BE #5·#16, im-hear/imhear-market-data#33, im-hear/imhear-frontend#16. 증권사 원천을 직접 재조회하거나 계좌·주문을 실행하지 않는다.
-DATA의 `processing_latest` / `processing_bars` 및 Redis hash payload를 소비한다. 테이블 마이그레이션·쓰기·캐시 복구는 DATA 소유다.
+연결 이슈: BE #5·#16·#43, im-hear/imhear-market-data#33, im-hear/imhear-frontend#16. 증권사 원천을 직접 재조회하거나 계좌·주문을 실행하지 않는다.
+DATA의 `processing_latest` / `processing_bars` / `processing_reference` 및 Redis hash payload를 소비한다. 테이블 마이그레이션·쓰기·캐시 복구는 DATA 소유다.
 
 ## HTTP 계약
 
@@ -10,13 +10,67 @@ DATA의 `processing_latest` / `processing_bars` 및 Redis hash payload를 소비
 springdoc 3.0.3을 사용한다([공식 호환표](https://springdoc.org/#what-is-the-compatibility-matrix-of-springdoc-openapi-with-spring-boot)).
 `local` 프로필에서만 기본 활성화하고, `API_DOCS_ENABLED`로 명시적으로 변경할 수 있다.
 
-- `GET /api/v1/quotes/{symbol}`: 6자리 종목 코드. `schemaVersion=1`, 서버 설정 dataset, symbol, price(양의 정수 원화 문자열), currency=KRW, 원천 eventTime인 asOf, receivedAt, eventId, source=kis-ticks 또는 kiwoom-ticks, status, sample, coverage=unknown, maxAgeSeconds, policyVersion=provisional-v1, previousClose=null.
-- status는 fresh/stale/future/sample. 기본 30초는 DATA의 임시 표시 정책을 맞춘 설정값이며 장 운영 상태·주문 허가가 아니다. 휴장·장외를 임의로 추론하지 않는다. 이전 종가·등락은 원천 계약이 없어 생성하지 않는다.
+- `GET /api/v1/quotes/{symbol}`: 6자리 종목 코드. `schemaVersion=1`, 서버 설정 dataset, symbol, price(양의 정수 원화 문자열), currency=KRW, 원천 eventTime인 asOf, receivedAt, eventId, source=kis-ticks 또는 kiwoom-ticks, status, sample, coverage=unknown, maxAgeSeconds, policyVersion=provisional-v1. 전일 대비 필드는 아래 표를 따른다.
+- status는 fresh/stale/future/sample. 기본 30초는 DATA의 임시 표시 정책을 맞춘 설정값이며 장 운영 상태·주문 허가가 아니다. 휴장·장외를 임의로 추론하지 않는다.
 - `GET /api/v1/bars/{symbol}?start=2026-12-03T00:00:00Z&end=2026-12-03T01:00:00Z&intervalMinutes=5`: offset 포함 시각, [start,end), 최대 7일, 1/5/15/30/60분. 양 끝은 UTC 간격 경계에 맞춘다.
 - 분봉 응답: schemaVersion/dataset/symbol/start/end/intervalMinutes/source/coverage/sample/bars. 각 봉은 start/intervalSeconds, open/high/low/close(원화 문자열), volume(정수), revision(불투명 문자열), observedMinutes, source/status=provisional/coverage=unknown.
 - 빈 봉을 생성하지 않는다. 빈 범위는 bars=[]이며 미수집·거래 없음·완전한 이력을 구분할 근거가 없다는 안내를 제공한다. 마지막 관측 분을 확정 봉으로 표시하지 않는다.
 - revision은 구성 분봉 start/version의 SHA-256이다. Python CLI revision과 동일 알고리즘/값을 보장하지 않으며 값의 대소로 순서를 비교하지 않는다. 같은 API의 이전 revision과 달라졌는지만 비교한다.
 - 읽기 API는 `Cache-Control: no-store`. dataset은 요청 파라미터로 받지 않는다.
+
+## 직전 거래일 대비 변화
+
+일반 현재가와 `/snapshot` 모두 최종 선택한 Tick의 `asOf`를 한국 시간으로 변환한다.
+종가 조회가 끝나면 성공 여부와 관계없이 원래 체결 시각과 유효 시간으로 현재가의 신선도를 다시 판정한다.
+조회 중 유효 시간을 넘긴 경우 가격과 `asOf`는 유지하고 `status`는 `stale`로 반환한다.
+stale도 해당 시세의 날짜를 쓴다. DATA가 `processing_reference`에 등록한
+`(dataset, symbol, business_date)` 한 건만 조회한다. 주말·휴일을 건너뛴 직전 거래일은
+DATA가 등록하는 `reference_date`를 따른다. BE는 기준일이 시세일보다 앞서는지 검사하며
+거래소 달력을 독립적으로 검증하지 않는다. 잠정 일봉이나 임의의 과거 Tick으로 보충하지 않는다.
+
+| 응답 필드 | 형식과 의미 | 합성 예시 |
+| --- | --- | --- |
+| previousClose | 직전 거래일 종가, 원화 정수 문자열 | `"73000"` |
+| previousCloseDate | 해당 종가의 거래일 | `"2026-12-18"` |
+| changeAmount | 현재가 75000원에서 종가를 뺀 원화 문자열 | `"2000"` |
+| changeRate | 등락금액 × 100 ÷ 종가, BigDecimal로 최종 결과만 소수 둘째 자리 HALF_UP | `"2.74"` |
+| direction | 반올림 전 등락금액 부호에 따라 UP, DOWN, FLAT | `"UP"` |
+| previousCloseStatus | 현재가 신선도 status와 독립적인 종가 상태 | `"AVAILABLE"` |
+
+종가가 유효한 AVAILABLE에서만 비교한다. 보합은 `"0"`, `"0.00"`, `"FLAT"`이다.
+다음 상태에서도 현재가 조회는 200으로 유지하고 위 표의 첫 다섯 필드를 모두 null로 반환한다.
+
+- MISSING — 신규 상장 등으로 일치하는 등록 내역이 없음
+- INVALID — 종목·데이터셋·시세일 불일치, 당일·미래 기준일 또는 유효하지 않은 종가
+- UNAVAILABLE — 종가 DB 조회 실패. 테이블과 SELECT 권한도 확인한다.
+  Micrometer 카운터 `market.previous.close.failures`는 이 실패만 건별로 집계한다. 미등록(MISSING)은 제외한다.
+- NOT_APPLICABLE — sample, future 또는 시세 시각이 없는 REST 보완값. 종가 조회를 생략한다.
+
+### #43 검증 기록
+
+리뷰 반영 전후에 JDK 21에서 `./mvnw -Dmarket.benchmark=true -Dtest=MarketPerformanceTests test`로
+단일 스레드의 현재가 조회를 비교했다. 고정 시계와 메모리 저장소(종가 미등록)를 사용해
+회차별 2,000회 예열 후 10,000건씩 3회 측정했다. p95는 8c86740에서 0.027/0.005/0.005 ms,
+신선도 재판정 적용 후 0.017/0.009/0.003 ms였다. 회차별 편차가 있어 속도 개선으로 해석하지 않는다.
+HTTP와 실제 저장소 지연은 이 측정에서 제외했다. 추가 종가 조회가 없는지는 HTTP 계약 테스트에서 검증한다.
+
+#### 최초 종가 기능 추가 시 측정 결과
+
+비교 가능한 시세에 한해 Redis 적중 시에도 MySQL 조회가 1회 추가된다.
+DB 대체 조회와 스냅샷은 Tick 1회와 종가 1회다. MySQL 8.4 EXPLAIN 결과는 PRIMARY, const, rows=1이다.
+SSE 재연결 내부 조회는 종가를 읽지 않는다. DB 지연 시 기존 연결·쿼리 타임아웃의 영향을 받을 수 있다.
+
+로컬 JDK 21, 임시 Redis 7.2와 MySQL 8.4, 합성 시세 한 종목으로 측정했다.
+HTTP 연결을 재사용하고 각 경로에서 10회 예열 후 100회 순차 요청했다. 단일 실행 결과로 운영 부하를 대표하지 않는다.
+
+| 경로 | develop e28ca04 p50 / p95 (ms) | #43 p50 / p95 (ms) |
+| --- | --- | --- |
+| Redis 적중 | 2.40 / 3.18 | 3.15 / 4.05 |
+| DB 스냅샷 | 2.13 / 3.32 | 2.69 / 3.58 |
+
+Redis 키 제거 후 DB 대체 조회, 종가 행 불일치와 테이블 접근 실패를 각각 확인했다.
+로컬 FE `getQuote`와 Agent `_decode`에 정상 HTTP 응답을 전달해 기존 현재가 필드가 유지됨을 확인했다.
+화면 표시와 Agent의 등락 필드 활용은 각 소비자에서 별도로 구현한다.
 
 ## 실패
 
@@ -30,7 +84,7 @@ springdoc 3.0.3을 사용한다([공식 호환표](https://springdoc.org/#what-i
 
 ## 실행과 연결
 
-기존 market-data의 compose.pipeline.yaml로 MySQL·Redis를 기동하고 DATA의 마이그레이션/수집/가공 Worker를 실행한다. 서버는 스키마를 생성/수정하지 않는다. DB 계정에는 processing_latest, processing_bars의 SELECT만 부여하는 것을 배포 기준으로 한다.
+기존 market-data의 compose.pipeline.yaml로 MySQL·Redis를 기동하고 DATA의 마이그레이션/수집/가공 Worker를 실행한다. 서버는 스키마를 생성/수정하지 않는다. DB 계정에는 processing_latest, processing_bars, processing_reference의 SELECT만 부여하는 것을 배포 기준으로 한다.
 
 Spring 실행 환경에 MARKET_PIPELINE_ENABLED=true, MARKET_DATASET=live-paper와 MARKET_DB_URL/USER/PASSWORD, MARKET_REDIS_HOST/PORT/USER/PASSWORD/DATABASE를 주입한다. 로컬 포트는 MySQL 13306·Redis 16379. DB URL은 connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=2000&socketTimeout=3000 옵션을 사용한다. UTC 세션을 고정해 DATETIME 분 경계를 운영체제 시간대와 분리한다.
 
@@ -159,7 +213,7 @@ DATA `quote.updated.eventId`는 **파생 이벤트 ID**여서 이 HTTP eventId�
 
 일반 현재가와 같은 응답 형식이며 Redis를 전혀 읽지 않고 MySQL을 조회한다.
 `processing_latest` 1회 조회, Tick이 없고 REST 보완이 켜져 있으면 `market_rest_quotes`를 추가 조회한다.
-DB 장애·잘못된 payload는 503이며 캐시로 대체하지 않는다. 없음은 404, 잘못된 종목코드는 400이다.
+현재가 DB 조회 장애·잘못된 payload는 503이며 캐시로 대체하지 않는다. 없음은 404, 잘못된 종목코드는 400이다.
 기존 `{code,message}` 오류 계약과 `Cache-Control: no-store`를 유지한다.
 
 후속 SSE는 구독 준비 → 이벤트 버퍼링 → DB 스냅샷 조회 → orderKey 비교 순서로 연결한다.
