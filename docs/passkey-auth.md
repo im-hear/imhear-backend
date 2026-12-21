@@ -27,8 +27,8 @@ SensitiveAccountFilter는 Bearer 검증 후 /api/v1/accounts 및 /api/v1/orders 
 미등록은 403 PASSKEY_REQUIRED다. 사용자 입력의 registered 플래그·로컬 설정을 신뢰하지 않는다.
 등록 뒤 조회를 통과해도 실제 자원 소유권·공유 계좌 허용 사용자 검증은 각 API에서 별도로 해야 한다.
 
-[모의 주문 초안 생성](order-drafts.md)은 본인 계좌에서만 허용한다. 그 외 계좌 변경·주문 쓰기는 작업 내용과 연결된 재인증이 아직 후속이므로 현재 403 PASSKEY_REAUTHENTICATION_REQUIRED로 차단한다.
-이 필터를 통과했다고 주문을 체결하지 않는다. 후속 승인은 사용자/작업 ID/종목/수량/가격/버전/만료와 연결된 일회 WebAuthn 증거를 검증한 뒤 열어야 한다.
+[모의 주문 초안 생성](order-drafts.md)은 본인 계좌에서만 허용한다. [모의주문 승인 옵션과 실행](paper-orders.md) 외의 계좌 변경·주문 쓰기는 403 PASSKEY_REAUTHENTICATION_REQUIRED로 차단한다.
+이 필터를 통과했다고 주문을 체결하지 않는다. 실행 시 회원·세션·초안과 주문 조건에 연결한 일회용 WebAuthn 인증을 검증한다.
 [모의계좌 조회](kiwoom-accounts.md)와 초안 생성은 자산을 예약하거나 주문을 전송하지 않는다.
 
 ## API
@@ -113,7 +113,7 @@ MEMBER_PASSWORD_ENABLED=false는 **예전 등록 API**의 비활성 값이다. �
 기존 호환 등록 API와 새 가입 API의 동시 활성화는 거절한다.
 
 [검증 기록](evidence/passkey-auth-validation.md)에 실패·취소·재사용·동시성·성능과 한계를 남긴다.
-실제 VoiceOver/TalkBack/NVDA·OS PIN/패턴·동기화 기기, 운영 HTTPS/SMTP, 수동 본인확인 복구·보안 변경 알림·주문 결합 재인증은 별도 후속이다.
+실제 VoiceOver/TalkBack/NVDA·OS PIN/패턴·동기화 기기, 운영 HTTPS/SMTP, 수동 본인확인 복구·보안 변경 알림은 별도 후속이다.
 참고: [FIDO 패스키](https://fidoalliance.org/passkeys/), [접근 가능한 인증](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html).
 
 

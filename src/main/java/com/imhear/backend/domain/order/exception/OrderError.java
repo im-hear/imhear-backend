@@ -8,6 +8,10 @@ public enum OrderError implements BusinessErrorCode {
     IDEMPOTENCY_CONFLICT,
     DRAFT_EXPIRED,
     CAPACITY_EXCEEDED,
+    EXECUTION_NOT_FOUND,
+    EXECUTION_DISABLED,
+    ALREADY_CLAIMED,
+    ACCOUNT_BUSY,
     STORE_UNAVAILABLE;
 
     @Override

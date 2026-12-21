@@ -125,6 +125,10 @@ public class PasskeyAccountService {
         return tokens.login(new MemberIdentity(member.id()), previousRefresh);
     }
 
+    public void verifyOrderCredential(String memberId, String response, String challenge) {
+        authenticateCredential(response, challenge, Objects.requireNonNull(memberId));
+    }
+
     private Member authenticateCredential(String response, String challenge, String expectedMember) {
         String id = verifier.credentialId(response);
         var candidate = credentials
@@ -137,6 +141,7 @@ public class PasskeyAccountService {
                 .orElseThrow(() -> new BusinessException(MemberError.PASSKEY_VERIFICATION_FAILED));
         var credential = credentials
                 .findLocked(id)
+                .filter(value -> member.id().equals(value.memberId()))
                 .orElseThrow(() -> new BusinessException(MemberError.PASSKEY_VERIFICATION_FAILED));
         credential.authenticated(
                 verifier.authenticate(

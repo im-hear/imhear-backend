@@ -1,0 +1,140 @@
+package com.imhear.backend.domain.order.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.imhear.backend.domain.account.dto.PaperReceipt;
+import com.imhear.backend.domain.account.exception.AccountError;
+import com.imhear.backend.domain.account.service.AccountService;
+import com.imhear.backend.domain.member.domain.MemberIdentity;
+import com.imhear.backend.domain.member.service.OrderPasskeyService;
+import com.imhear.backend.domain.order.dto.*;
+import com.imhear.backend.domain.order.repository.ExecutionStore;
+import com.imhear.backend.global.error.BusinessException;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class PaperOrderServiceTests {
+    private final OrderService drafts = mock(OrderService.class);
+    private final AccountService accounts = mock(AccountService.class);
+    private final OrderPasskeyService auth = mock(OrderPasskeyService.class);
+    private final ExecutionStore store = mock(ExecutionStore.class);
+    private final Instant now = Instant.parse("2026-01-01T00:00:00Z");
+    private final Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+    private final PaperOrderService service =
+            new PaperOrderService(drafts, accounts, Optional.of(auth), Optional.of(store), clock, true);
+    private final MemberIdentity owner = new MemberIdentity("m", "sid");
+    private final String id = UUID.randomUUID().toString();
+    private final JsonNode proof = JsonMapper.builder().build().createObjectNode();
+    private final Instant end = now.plusSeconds(60);
+
+    private void givenDraft(Instant expires) {
+        when(drafts.get("m", "a", id))
+                .thenReturn(
+                        new OrderDraft(id, "a", "005930", "BUY", "LIMIT", "2000", "1", "2000", "2000", now, expires));
+    }
+
+    private Execution submit() {
+        return service.execute(owner, "a", id, "challenge", proof);
+    }
+
+    private void noTransmission() {
+        verify(accounts, never()).submitPaper(any(), any(), any(), anyBoolean(), any(), any(), any());
+    }
+
+    private Execution outcome(String status, String number) {
+        var row = new Execution(id, status, number, now);
+        when(store.finish("m", "a", id, status, number, now)).thenReturn(row);
+        return row;
+    }
+
+    @Test
+    void bindsOptionsAndProofToSameServerSnapshotAndSendsOnce() {
+        givenDraft(end);
+        when(store.claim("m", "a", id, now)).thenReturn(true);
+        when(accounts.submitPaper("m", "a", "005930", true, "2000", "1", end))
+                .thenReturn(new PaperReceipt("ACCEPTED", "001"));
+        var result = outcome("ACCEPTED", "001");
+        service.options(owner, "a", id);
+        assertEquals(result, submit());
+        when(store.find("m", "a", id)).thenReturn(Optional.of(result));
+        assertEquals(result, submit());
+        assertEquals(result, service.result(owner, "a", id));
+        var calls = inOrder(auth, store, accounts);
+        var binding = "PAPER_SUBMIT|a|" + id + "|1|005930|BUY|LIMIT|2000|1|2000|2000|" + now + "|" + end;
+        calls.verify(auth).options("m", "sid", binding);
+        calls.verify(auth).verify("m", "sid", binding, "challenge", proof);
+        calls.verify(store).claim("m", "a", id, now);
+        calls.verify(accounts).submitPaper("m", "a", "005930", true, "2000", "1", end);
+        calls.verify(store).finish("m", "a", id, "ACCEPTED", "001", now);
+        verify(accounts, times(1)).submitPaper(any(), any(), any(), anyBoolean(), any(), any(), any());
+    }
+
+    @Test
+    void expiredAfterVerificationOrInvalidProofNeverClaims() {
+        givenDraft(now);
+        assertEquals(
+                "ORDER_DRAFT_EXPIRED",
+                assertThrows(BusinessException.class, this::submit).code());
+        givenDraft(end);
+        doThrow(new BusinessException(AccountError.NOT_FOUND)).when(auth).verify(any(), any(), any(), any(), any());
+        assertThrows(BusinessException.class, this::submit);
+        verify(store, never()).claim(any(), any(), any(), any());
+        noTransmission();
+    }
+
+    @Test
+    void anotherDraftHoldsAccount() {
+        givenDraft(end);
+        assertEquals(
+                "ORDER_ACCOUNT_BUSY",
+                assertThrows(BusinessException.class, this::submit).code());
+        noTransmission();
+    }
+
+    @Test
+    void notOwnerCannotReadOrReplay() {
+        doThrow(new BusinessException(AccountError.NOT_FOUND)).when(accounts).requireOwner("m", "a");
+        assertThrows(BusinessException.class, this::submit);
+        assertThrows(BusinessException.class, () -> service.result(owner, "a", id));
+        verifyNoInteractions(store, auth);
+        noTransmission();
+    }
+
+    @Test
+    void featureOffPreventsApproval() {
+        givenDraft(end);
+        var off = new PaperOrderService(drafts, accounts, Optional.of(auth), Optional.of(store), clock, false);
+        assertEquals(
+                "ORDER_EXECUTION_DISABLED",
+                assertThrows(BusinessException.class, () -> off.execute(owner, "a", id, "challenge", proof))
+                        .code());
+        verifyNoInteractions(auth);
+        noTransmission();
+    }
+
+    @Test
+    void uncertainDispatchRemainsUnknown() {
+        givenDraft(end);
+        when(store.claim("m", "a", id, now)).thenReturn(true);
+        when(accounts.submitPaper("m", "a", "005930", true, "2000", "1", end)).thenThrow(new IllegalStateException());
+        var unknown = outcome("UNKNOWN", null);
+        assertEquals(unknown, submit());
+        when(store.find("m", "a", id)).thenReturn(Optional.of(unknown));
+        assertEquals(unknown, submit());
+        verify(accounts).submitPaper("m", "a", "005930", true, "2000", "1", end);
+    }
+
+    @Test
+    void confirmedPreflightFailureRecordsRejection() {
+        givenDraft(end);
+        when(store.claim("m", "a", id, now)).thenReturn(true);
+        when(accounts.submitPaper("m", "a", "005930", true, "2000", "1", end))
+                .thenThrow(new BusinessException(AccountError.CAPACITY_EXCEEDED));
+        assertThrows(BusinessException.class, this::submit);
+        verify(store).finish("m", "a", id, "REJECTED", null, now);
+    }
+}

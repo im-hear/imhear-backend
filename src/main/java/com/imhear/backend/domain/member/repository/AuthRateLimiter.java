@@ -40,6 +40,11 @@ public class AuthRateLimiter {
         }
     }
 
+    public void checkOrderPasskey(String memberId, boolean verification) {
+        String operation = verification ? "order-verify" : "order-options";
+        count(operation + ":member:" + digest(memberId), 900, 20);
+    }
+
     private void count(String key, int seconds, int max) {
         try {
             Long count = redis.execute(COUNT, List.of(namespace + ":" + key), Integer.toString(seconds));

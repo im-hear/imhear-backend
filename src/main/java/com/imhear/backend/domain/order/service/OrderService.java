@@ -115,7 +115,7 @@ public class OrderService {
         return value != null && value.matches("[1-9][0-9]{0,11}");
     }
 
-    private static String uuid(String raw) {
+    static String uuid(String raw) {
         if (raw == null || !raw.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
             throw new BusinessException(INVALID_INPUT);
         return UUID.fromString(raw).toString();

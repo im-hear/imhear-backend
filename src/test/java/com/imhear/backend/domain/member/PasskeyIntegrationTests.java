@@ -1,8 +1,14 @@
 package com.imhear.backend.domain.member;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
+import com.imhear.backend.domain.account.dto.PaperReceipt;
+import com.imhear.backend.domain.account.dto.TradingLimits;
+import com.imhear.backend.domain.account.service.AccountService;
 import com.imhear.backend.domain.member.repository.*;
+import com.imhear.backend.domain.member.service.OrderPasskeyService;
+import com.imhear.backend.global.error.BusinessException;
 import fixtures.auth.*;
 import java.net.*;
 import java.net.http.*;
@@ -15,6 +21,7 @@ import org.springframework.beans.factory.annotation.*;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.*;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.*;
 
 @EnabledIfEnvironmentVariable(named = "MEMBER_INTEGRATION", matches = "true")
@@ -22,6 +29,7 @@ import tools.jackson.databind.*;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "member.enabled=true",
+            "order.paper-enabled=true",
             "member.password-enabled=false",
             "member.passkeys.enabled=true",
             "member.cookie-secure=false",
@@ -36,6 +44,12 @@ class PasskeyIntegrationTests {
 
     @Autowired
     ObjectMapper json;
+
+    @Autowired
+    OrderPasskeyService orders;
+
+    @MockitoBean
+    AccountService accounts;
 
     @Autowired
     MemberRepository members;
@@ -85,6 +99,93 @@ class PasskeyIntegrationTests {
             scan.forEachRemaining(keys::add);
             if (!keys.isEmpty()) redis.delete(keys);
         }
+    }
+
+    @Test
+    void paperOrderWithSignedApprovalSubmitsOnceAndReadsStoredResult() throws Exception {
+        var device = new PasskeyDevice();
+        String member = signup(email(), device)
+                .path("authentication")
+                .path("member")
+                .path("id")
+                .asText();
+        String account = UUID.randomUUID().toString();
+        when(accounts.tradingLimits(member, account, "005930", true, "70000"))
+                .thenReturn(new TradingLimits("70000", "700000", "10"));
+        when(accounts.submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any()))
+                .thenReturn(new PaperReceipt("ACCEPTED", "0000123"));
+        String path = "/api/v1/accounts/" + account + "/order-drafts";
+        var draft = post(
+                path,
+                Map.of(
+                        "symbol",
+                        "005930",
+                        "side",
+                        "BUY",
+                        "orderType",
+                        "LIMIT",
+                        "limitPrice",
+                        "70000",
+                        "quantity",
+                        "2"));
+        assertThat(draft.statusCode()).isEqualTo(200);
+        String base = path + "/" + body(draft).path("draftId").asText();
+        var challenge = post(base + "/approval/options", Map.of());
+        assertThat(challenge.statusCode()).isEqualTo(200);
+        var options = body(challenge);
+        var proof = finish(
+                options,
+                device.assertion(options.path("publicKey").path("challenge").asText(), ORIGIN, member, 1, true));
+        var accepted = post(base + "/execute", proof);
+        assertThat(accepted.statusCode()).isEqualTo(200);
+        assertThat(body(accepted).path("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(body(post(base + "/execute", proof))).isEqualTo(body(accepted));
+        assertThat(body(get(base + "/execution", access))).isEqualTo(body(accepted));
+        verify(accounts).submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any());
+    }
+
+    @Test
+    void orderAssertionChecksBindingOnceAndAdvancesCounter() throws Exception {
+        var device = new PasskeyDevice();
+        String member = signup(email(), device)
+                .path("authentication")
+                .path("member")
+                .path("id")
+                .asText();
+        String action = "buy:" + "a".repeat(350);
+        var options = orders.options(member, "session", action);
+        var credential =
+                json.readTree(device.assertion((String) options.publicKey().get("challenge"), ORIGIN, member, 1, true));
+        String id = options.ceremonyId();
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> orders.verify(member, "another", action, id, credential))
+                .extracting(BusinessException::code)
+                .isEqualTo("PASSKEY_FLOW_EXPIRED");
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> orders.verify(member, "session", action + "x", id, credential))
+                .extracting(BusinessException::code)
+                .isEqualTo("PASSKEY_FLOW_EXPIRED");
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> orders.verify("another", "session", action, id, credential))
+                .extracting(BusinessException::code)
+                .isEqualTo("PASSKEY_FLOW_EXPIRED");
+        orders.verify(member, "session", action, id, credential);
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> orders.verify(member, "session", action, id, credential))
+                .extracting(BusinessException::code)
+                .isEqualTo("PASSKEY_FLOW_EXPIRED");
+
+        var next = orders.options(member, "session", action);
+        var staleCounter =
+                json.readTree(device.assertion((String) next.publicKey().get("challenge"), ORIGIN, member, 1, true));
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> orders.verify(member, "session", action, next.ceremonyId(), staleCounter))
+                .extracting(BusinessException::code)
+                .isEqualTo("PASSKEY_VERIFICATION_FAILED");
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> orders.verify(member, "session", action, next.ceremonyId(), staleCounter))
+                .extracting(BusinessException::code)
+                .isEqualTo("PASSKEY_FLOW_EXPIRED");
     }
 
     @Test
@@ -721,6 +822,8 @@ class PasskeyIntegrationTests {
                 .header("Content-Type", "application/json")
                 .header("X-CSRF-TOKEN", csrf);
         if (!path.startsWith("/api/v1/auth/") && access != null) builder.header("Authorization", "Bearer " + access);
+        if (path.endsWith("/order-drafts"))
+            builder.header("Idempotency-Key", UUID.randomUUID().toString());
         return client.send(
                 builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(value)))
                         .build(),

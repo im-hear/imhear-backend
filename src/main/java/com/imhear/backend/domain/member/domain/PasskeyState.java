@@ -20,6 +20,7 @@ public record PasskeyState(
         REGISTER_RECOVER,
         REGISTER_ADDITIONAL,
         RECOVERY_CODES,
+        ORDER,
         LOGIN
     }
 

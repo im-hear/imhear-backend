@@ -33,6 +33,10 @@ class OrderConfiguration {
                 new Problem(OrderError.IDEMPOTENCY_CONFLICT, HttpStatus.CONFLICT, "이미 다른 주문 조건에 사용된 요청 키예요."),
                 new Problem(OrderError.DRAFT_EXPIRED, HttpStatus.GONE, "검토 시간이 지났어요. 주문 조건을 다시 확인해 주세요."),
                 new Problem(OrderError.CAPACITY_EXCEEDED, HttpStatus.UNPROCESSABLE_CONTENT, "주문 가능 금액 또는 수량을 초과했어요."),
+                new Problem(OrderError.EXECUTION_NOT_FOUND, HttpStatus.NOT_FOUND, "주문 실행 기록이 없어요."),
+                new Problem(OrderError.EXECUTION_DISABLED, HttpStatus.SERVICE_UNAVAILABLE, "모의주문 전송이 꺼져 있어요."),
+                new Problem(OrderError.ALREADY_CLAIMED, HttpStatus.CONFLICT, "이미 처리한 초안이에요. 실행 결과를 확인해 주세요."),
+                new Problem(OrderError.ACCOUNT_BUSY, HttpStatus.CONFLICT, "계좌에 처리 중이거나 결과를 확인해야 하는 주문이 있어요."),
                 new Problem(OrderError.STORE_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE, "주문 초안 저장소를 사용할 수 없어요."));
     }
 

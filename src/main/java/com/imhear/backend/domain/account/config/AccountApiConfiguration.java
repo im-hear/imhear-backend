@@ -12,6 +12,10 @@ class AccountApiConfiguration {
     @Bean
     ApiProblemCatalog accountProblems() {
         return ApiProblemCatalog.of(
+                new Problem(AccountError.INVALID_ORDER, HttpStatus.BAD_REQUEST, "모의주문 조건을 확인해 주세요."),
+                new Problem(
+                        AccountError.CAPACITY_EXCEEDED, HttpStatus.UNPROCESSABLE_CONTENT, "현재 주문 가능 금액이나 수량을 초과했어요."),
+                new Problem(AccountError.EXPIRED, HttpStatus.GONE, "모의주문 전송 전에 검토 시간이 지났어요."),
                 new Problem(
                         AccountError.PRICE_OUT_OF_RANGE,
                         HttpStatus.UNPROCESSABLE_CONTENT,

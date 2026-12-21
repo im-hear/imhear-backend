@@ -5,6 +5,7 @@ import com.imhear.backend.domain.account.exception.AccountError;
 import com.imhear.backend.domain.account.repository.AccountReader;
 import com.imhear.backend.global.error.BusinessException;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.*;
 
 public class AccountService {
@@ -52,6 +53,17 @@ public class AccountService {
     public TradingLimits tradingLimits(
             String memberId, String accountId, String symbol, boolean buy, String limitPrice) {
         return authorized(memberId, accountId).reader().limits(symbol, buy, limitPrice);
+    }
+
+    public PaperReceipt submitPaper(
+            String memberId,
+            String accountId,
+            String symbol,
+            boolean buy,
+            String limitPrice,
+            String quantity,
+            Instant expiresAt) {
+        return authorized(memberId, accountId).reader().submitPaper(symbol, buy, limitPrice, quantity, expiresAt);
     }
 
     private Optional<Connection> connection(String memberId) {

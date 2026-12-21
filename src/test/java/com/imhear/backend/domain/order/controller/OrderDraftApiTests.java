@@ -52,6 +52,60 @@ class OrderDraftApiTests {
     @MockitoBean
     OrderService orders;
 
+    @MockitoBean
+    com.imhear.backend.domain.order.service.PaperOrderService paper;
+
+    @Test
+    void executionRequiresPasskeyCsrfAndStrictInput() throws Exception {
+        String path = DRAFTS + "/" + DRAFT;
+        String proof = "{\"ceremonyId\":\"" + "A".repeat(43) + "\",\"credential\":{}}";
+        login(false);
+        mvc.perform(post(path + "/approval/options")
+                        .header("Authorization", AUTH)
+                        .with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(path + "/execute")
+                        .header("Authorization", AUTH)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(proof))
+                .andExpect(status().isForbidden());
+        login(true);
+        mvc.perform(post(path + "/execute")
+                        .header("Authorization", AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(proof))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(path + "/execute")
+                        .header("Authorization", AUTH)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quantity\":\"100\"," + proof.substring(1)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(path + "/execute")
+                        .header("Authorization", AUTH)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("x".repeat(16385)))
+                .andExpect(status().is(413));
+        verifyNoInteractions(paper);
+        when(paper.execute(
+                        eq(new com.imhear.backend.domain.member.domain.MemberIdentity("owner", "session")),
+                        eq(ACCOUNT),
+                        eq(DRAFT),
+                        eq("A".repeat(43)),
+                        any()))
+                .thenReturn(new Execution(DRAFT, "UNKNOWN", null, Instant.EPOCH));
+        mvc.perform(post(path + "/execute")
+                        .header("Authorization", AUTH)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(proof))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("UNKNOWN"))
+                .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
     private void login(boolean passkey) {
         when(decoder.decode("test-token"))
                 .thenReturn(Jwt.withTokenValue("test-token")
@@ -183,6 +237,12 @@ class OrderDraftApiTests {
     void schemaDocumentsOnlyDraftAndCapacityEndpoints() throws Exception {
         var base = "/api/v1/accounts/{accountId}";
         mvc.perform(get("/v3/api-docs"))
+                .andExpect(jsonPath("paths['" + base + "/order-drafts/{draftId}/execute'].post")
+                        .exists())
+                .andExpect(jsonPath("paths['" + base + "/order-drafts/{draftId}/approval/options'].post")
+                        .exists())
+                .andExpect(jsonPath("paths['" + base + "/order-drafts/{draftId}/execution'].get")
+                        .exists())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("paths['" + base + "/order-capacity'].get.security[0].accessToken")
                         .isArray())
