@@ -4,15 +4,21 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.imhear.backend.domain.market.domain.PreviousClose;
 import com.imhear.backend.market.PipelineStore;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -53,8 +59,96 @@ class MarketQuoteContractTests {
                 .andExpect(jsonPath("asOf").value("2026-12-03T00:00:00Z"))
                 .andExpect(jsonPath("receivedAt").value("2026-12-03T00:00:02Z"))
                 .andExpect(jsonPath("status").value("fresh"))
-                .andExpect(jsonPath("previousClose").isEmpty());
+                .andExpect(jsonPath("previousCloseStatus").value("MISSING"))
+                .andExpect(jsonPath("previousClose").hasJsonPath())
+                .andExpect(jsonPath("previousClose").isEmpty())
+                .andExpect(jsonPath("changeRate").isEmpty())
+                .andExpect(jsonPath("direction").isEmpty());
         verify(store, never()).persistedQuote(anyString(), anyString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cache", "mysql", "snapshot"})
+    void readsExplicitFridayCloseForMondayExactlyOnce(String path) throws Exception {
+        var day = LocalDate.parse("2026-12-21");
+        var data = quote("005930", "2026-12-21T00:00:00Z")
+                .replace("123456", "75000")
+                .replace("12-03", "12-21");
+        when(clock.instant()).thenReturn(Instant.parse("2026-12-21T00:00:10Z"));
+        if (path.equals("cache")) {
+            when(store.cachedQuote("live-paper", "005930")).thenReturn(Optional.of(data));
+        } else {
+            when(store.cachedQuote("live-paper", "005930")).thenThrow(new IllegalStateException("offline"));
+            when(store.persistedQuote("live-paper", "005930")).thenReturn(Optional.of(data));
+        }
+        when(store.previousClose("live-paper", "005930", day))
+                .thenReturn(Optional.of(
+                        new PreviousClose("live-paper", "005930", day, day.minusDays(3), new BigDecimal("73000"))));
+        mvc.perform(get("/api/v1/quotes/005930" + (path.equals("snapshot") ? "/snapshot" : "")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("status").value("fresh"))
+                .andExpect(jsonPath("previousCloseStatus").value("AVAILABLE"))
+                .andExpect(jsonPath("previousClose").value("73000"))
+                .andExpect(jsonPath("previousCloseDate").value("2026-12-18"))
+                .andExpect(jsonPath("changeAmount").value("2000"))
+                .andExpect(jsonPath("changeRate").value("2.74"))
+                .andExpect(jsonPath("direction").value("UP"));
+        verify(store).previousClose(anyString(), anyString(), any());
+        if (path.equals("snapshot")) verify(store, never()).cachedQuote(any(), any());
+        if (path.equals("cache")) verify(store, never()).persistedQuote(any(), any());
+    }
+
+    @Test
+    void staleTickUsesItsKoreanTradingDayAndRegisteredHolidayGap() throws Exception {
+        now();
+        var day = LocalDate.parse("2026-01-02");
+        when(store.persistedQuote(any(), any())).thenReturn(Optional.of(quote("005930", "2026-01-01T23:59:00Z")));
+        when(store.previousClose("live-paper", "005930", day))
+                .thenReturn(Optional.of(new PreviousClose(
+                        "live-paper", "005930", day, LocalDate.parse("2025-12-30"), new BigDecimal("123456"))));
+        mvc.perform(get("/api/v1/quotes/005930"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("status").value("stale"))
+                .andExpect(jsonPath("previousCloseDate").value("2025-12-30"))
+                .andExpect(jsonPath("changeRate").value("0.00"))
+                .andExpect(jsonPath("direction").value("FLAT"));
+    }
+
+    @Test
+    void closeFailureDoesNotHideCachedQuoteOrExposeDatabaseDetails() throws Exception {
+        now();
+        when(store.cachedQuote(any(), any())).thenReturn(Optional.of(quote("005930", "2026-12-03T00:00:00Z")));
+        when(store.previousClose(any(), any(), any())).thenThrow(new DataAccessResourceFailureException("private"));
+        mvc.perform(get("/api/v1/quotes/005930"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("previousCloseStatus").value("UNAVAILABLE"))
+                .andExpect(jsonPath("price").value("123456"))
+                .andExpect(jsonPath("changeAmount").isEmpty())
+                .andExpect(
+                        content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("private"))));
+        verify(store, never()).persistedQuote(any(), any());
+    }
+
+    @Test
+    void rejectsCrossScopeAndInvalidReferences() throws Exception {
+        now();
+        var day = LocalDate.parse("2026-12-03");
+        var prior = day.minusDays(1);
+        when(store.cachedQuote(any(), any())).thenReturn(Optional.of(quote("005930", "2026-12-03T00:00:00Z")));
+        for (var ref : List.of(
+                new PreviousClose("replay-demo", "005930", day, prior, BigDecimal.ONE),
+                new PreviousClose("live-paper", "000660", day, prior, BigDecimal.ONE),
+                new PreviousClose("live-paper", "005930", prior, prior.minusDays(1), BigDecimal.ONE),
+                new PreviousClose("live-paper", "005930", day, day, BigDecimal.ONE),
+                new PreviousClose("live-paper", "005930", day, day.plusDays(1), BigDecimal.ONE),
+                new PreviousClose("live-paper", "005930", day, prior, BigDecimal.ZERO))) {
+            when(store.previousClose(any(), any(), any())).thenReturn(Optional.of(ref));
+            mvc.perform(get("/api/v1/quotes/005930"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("previousCloseStatus").value("INVALID"))
+                    .andExpect(jsonPath("previousClose").isEmpty())
+                    .andExpect(jsonPath("direction").isEmpty());
+        }
     }
 
     @Test
@@ -103,7 +197,9 @@ class MarketQuoteContractTests {
                 .thenReturn(Optional.of(quote("005930", "2026-12-03T00:01:00Z")));
         mvc.perform(get("/api/v1/quotes/005930"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("status").value("future"));
+                .andExpect(jsonPath("status").value("future"))
+                .andExpect(jsonPath("previousCloseStatus").value("NOT_APPLICABLE"));
+        verify(store, never()).previousClose(any(), any(), any());
     }
 
     @Test
