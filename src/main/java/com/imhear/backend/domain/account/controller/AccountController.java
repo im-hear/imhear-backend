@@ -3,6 +3,7 @@ package com.imhear.backend.domain.account.controller;
 import com.imhear.backend.domain.account.dto.AccountBalance;
 import com.imhear.backend.domain.account.dto.AccountHoldings;
 import com.imhear.backend.domain.account.dto.AccountSummary;
+import com.imhear.backend.domain.account.dto.PaperOrderHistory;
 import com.imhear.backend.domain.account.service.AccountService;
 import com.imhear.backend.domain.member.domain.MemberIdentity;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,6 +52,15 @@ public class AccountController {
     public ResponseEntity<AccountHoldings> holdings(
             @AuthenticationPrincipal MemberIdentity member, @PathVariable String accountId) {
         return privateResponse(accounts.holdings(member.memberId(), accountId));
+    }
+
+    @GetMapping("/{accountId}/orders")
+    @Operation(summary = "키움 모의계좌 당일 KRX 주문 내역 조회", description = "한국 시간 기준 오늘의 주문 내역을 조회합니다. 주문이 없으면 orders는 빈 목록입니다.")
+    @ApiResponse(responseCode = "404", description = "조회할 수 없는 계좌입니다.", content = @Content)
+    @ApiResponse(responseCode = "502", description = "계좌 식별 또는 증권사 응답 검증 실패", content = @Content)
+    public ResponseEntity<PaperOrderHistory> orders(
+            @AuthenticationPrincipal MemberIdentity member, @PathVariable String accountId) {
+        return privateResponse(accounts.orders(member.memberId(), accountId));
     }
 
     private static <T> ResponseEntity<T> privateResponse(T body) {

@@ -19,6 +19,8 @@ class KiwoomPaperIntegrationTests {
                 System.getenv("KIWOOM_ACCOUNT_NUMBER"));
         var service = new AccountService(
                 List.of(new AccountService.Connection("test-member", "test-account", client)), Clock.systemUTC());
+        var history = service.orders("test-member", "test-account");
+        assertTrue(history.orders().stream().allMatch(row -> row.quantity() > 0));
         var buy = service.tradingLimits("test-member", "test-account", "005930", true, null);
         var limit = service.tradingLimits("test-member", "test-account", "005930", true, buy.referencePrice());
         var sell = service.tradingLimits("test-member", "test-account", "005930", false, null);

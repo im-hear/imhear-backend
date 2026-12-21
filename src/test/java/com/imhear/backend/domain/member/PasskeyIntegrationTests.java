@@ -3,6 +3,8 @@ package com.imhear.backend.domain.member;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.imhear.backend.domain.account.dto.PaperOrderHistory;
+import com.imhear.backend.domain.account.dto.PaperOrderRow;
 import com.imhear.backend.domain.account.dto.PaperReceipt;
 import com.imhear.backend.domain.account.dto.TradingLimits;
 import com.imhear.backend.domain.account.service.AccountService;
@@ -276,6 +278,17 @@ class PasskeyIntegrationTests {
         var uncertain = post(base + "/execute", proof, key);
         assertThat(uncertain.statusCode()).isEqualTo(202);
         assertThat(body(uncertain).path("status").asText()).isEqualTo("UNKNOWN");
+        // 빈 목록과 조건이 같은 체결 모두 불확실한 제출을 자동 확정할 근거가 아니다.
+        var day = java.time.LocalDate.of(2026, 12, 21);
+        var matching = new PaperOrderRow("0000123", "005930", "BUY", 2, 70000, 2, 0);
+        when(accounts.orders(member, account))
+                .thenReturn(new PaperOrderHistory(account, day, List.of()))
+                .thenReturn(new PaperOrderHistory(account, day, List.of(matching)));
+        String path = "/api/v1/accounts/" + account;
+        assertThat(body(get(path + "/orders", access)).path("orders").size()).isZero();
+        assertThat(body(get(path + "/orders", access)).at("/orders/0/status").asText())
+                .isEqualTo("FILLED");
+        assertThat(body(get(path + "/pending-execution", access))).isEqualTo(body(uncertain));
         var retry = post(base + "/execute", proof, key);
         assertThat(retry.statusCode()).isEqualTo(202);
         assertThat(body(retry)).isEqualTo(body(uncertain));
