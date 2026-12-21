@@ -1,0 +1,63 @@
+name: Backend CD
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  ec2:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'im-hear/imhear-backend' && vars.BACKEND_CD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: imhear-dev-backend
+      cancel-in-progress: false
+    env:
+      INSTANCE: ${{ vars.BACKEND_INSTANCE_ID }}
+    steps:
+      - name: Check configuration and current main
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$INSTANCE" =~ ^i-[0-9a-f]{17}$ ]] || { echo "::error::Invalid BACKEND_INSTANCE_ID"; exit 1; }
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping superseded release $GITHUB_SHA"
+          fi
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        if: steps.release.outputs.current == 'true'
+        with:
+          aws-region: ap-northeast-2
+          role-to-assume: ${{ vars.BACKEND_DEPLOY_ROLE_ARN }}
+          role-session-name: imhear-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Deploy and await SSM result
+        if: steps.release.outputs.current == 'true'
+        shell: bash
+        run: |
+          id=$(aws ssm send-command --document-name ImHear-DeployBackend \
+            --instance-ids "$INSTANCE" --timeout-seconds 120 \
+            --parameters "Commit=$GITHUB_SHA,Sequence=$GITHUB_RUN_NUMBER" \
+            --query Command.CommandId --output text)
+          echo "SSM command $id for $GITHUB_SHA"
+          for attempt in {1..200}; do
+            if result=$(aws ssm get-command-invocation --command-id "$id" \
+                --instance-id "$INSTANCE" --query '[Status,StandardOutputContent]' --output json 2>&1); then
+              case $(jq -r '.[0]' <<< "$result") in
+                Success) jq -r '.[1]' <<< "$result"; exit 0 ;;
+                Pending|InProgress|Delayed|Cancelling) ;;
+                *) jq -r '.[]' <<< "$result"; echo "::error::Deployment failed. Inspect SSM $id"; exit 1 ;;
+              esac
+            elif [[ "$result" != *InvocationDoesNotExist* ]]; then
+              echo "::error::Cannot read SSM command $id"; exit 1
+            fi
+            sleep 5
+          done
+          echo "::error::Result unknown. Inspect SSM $id before retrying"; exit 1
