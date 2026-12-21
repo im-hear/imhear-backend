@@ -30,7 +30,9 @@ public class MemberJwtAuthenticationConverter implements Converter<Jwt, Abstract
             }
             service.assertAccess(jwt.getSubject(), jwt.getClaimAsString("sid"));
             return UsernamePasswordAuthenticationToken.authenticated(
-                    new MemberIdentity(jwt.getSubject()), null, List.of(new SimpleGrantedAuthority("ROLE_MEMBER")));
+                    new MemberIdentity(jwt.getSubject(), jwt.getClaimAsString("sid")),
+                    null,
+                    List.of(new SimpleGrantedAuthority("ROLE_MEMBER")));
         } catch (Failure error) {
             throw error;
         } catch (BusinessException error) {

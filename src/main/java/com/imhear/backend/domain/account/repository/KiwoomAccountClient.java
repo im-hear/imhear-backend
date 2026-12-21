@@ -4,8 +4,10 @@ import static com.imhear.backend.domain.account.exception.AccountError.*;
 
 import com.imhear.backend.domain.account.dto.Balance;
 import com.imhear.backend.domain.account.dto.Holding;
+import com.imhear.backend.domain.account.dto.PaperReceipt;
 import com.imhear.backend.domain.account.dto.TradingLimits;
 import com.imhear.backend.global.error.BusinessException;
+import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URI;
@@ -15,9 +17,11 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -28,7 +32,9 @@ public final class KiwoomAccountClient implements AccountReader {
             .followRedirects(HttpClient.Redirect.NEVER)
             .connectTimeout(Duration.ofSeconds(3))
             .build();
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder()
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
     private static final DateTimeFormatter EXPIRY =
             DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
     private static final Map<String, String> KRX = Map.of("qry_tp", "1", "dmst_stex_tp", "KRX");
@@ -76,20 +82,90 @@ public final class KiwoomAccountClient implements AccountReader {
 
     @Override
     public TradingLimits limits(String symbol, boolean buy, String limitPrice) {
+        return verified(() -> currentLimits(symbol, buy, limitPrice));
+    }
+
+    @Override
+    public PaperReceipt submitPaper(String symbol, boolean buy, String limitPrice, String quantity, Instant expiresAt) {
+        if (symbol == null
+                || !symbol.matches("[0-9]{6}")
+                || quantity == null
+                || !quantity.matches("[1-9][0-9]{0,11}")
+                || (limitPrice != null && !limitPrice.matches("[1-9][0-9]{0,11}"))
+                || expiresAt == null) throw new BusinessException(INVALID_ORDER);
+        if (!expiresAt.isAfter(Instant.now())) throw new BusinessException(EXPIRED);
         return verified(() -> {
-            var stock = read("ka10001", Map.of("stk_cd", symbol), "").data();
-            if (!symbol.equals(required(stock, "stk_cd"))) throw invalid();
-            var current = price(stock, "cur_prc");
-            var lower = price(stock, "lst_pric");
-            var upper = price(stock, "upl_pric");
-            if (current.compareTo(lower) < 0 || current.compareTo(upper) > 0) throw invalid();
-            var reference = limitPrice == null ? current : new BigInteger(limitPrice);
-            if (reference.compareTo(lower) < 0 || reference.compareTo(upper) > 0)
-                throw new BusinessException(PRICE_OUT_OF_RANGE);
-            if (!buy) return sellLimits(symbol, reference);
-            // 시장가 예상액은 현재가로 표시하되 매수 여력은 상한가 기준으로 조회한다.
-            return buyLimits(symbol, reference, limitPrice == null ? upper : reference);
+            var limits = currentLimits(symbol, buy, limitPrice);
+            var shares = new BigInteger(quantity);
+            var amount = shares.multiply(new BigInteger(limits.referencePrice()));
+            if (shares.compareTo(new BigInteger(limits.availableQuantity())) > 0
+                    || amount.compareTo(new BigInteger(limits.availableAmount())) > 0)
+                throw new BusinessException(CAPACITY_EXCEEDED);
+            String apiId = buy ? "kt10000" : "kt10001";
+            var builder = authenticated("/api/dostk/ordr", apiId, "").version(HttpClient.Version.HTTP_1_1);
+            var payload = Map.of(
+                    "dmst_stex_tp",
+                    "KRX",
+                    "stk_cd",
+                    symbol,
+                    "ord_qty",
+                    quantity,
+                    "ord_uv",
+                    limitPrice == null ? "" : limitPrice,
+                    "trde_tp",
+                    limitPrice == null ? "3" : "0",
+                    "cond_uv",
+                    "");
+            var order = request(builder, orderBody(JSON.writeValueAsBytes(payload), expiresAt));
+            long timeout = remainingTime();
+            if (!expiresAt.isAfter(Instant.now())) throw new BusinessException(EXPIRED);
+            // 전송 시점부터 통신 실패나 모순된 응답은 접수 여부를 확정할 수 없다. 재전송하지 않는다.
+            try {
+                return receipt(exchange(order, timeout), apiId);
+            } catch (RuntimeException ignored) {
+                // 금융 응답 원문이나 인증 정보를 예외에 포함하지 않는다.
+                return new PaperReceipt("UNKNOWN", null);
+            }
         });
+    }
+
+    static HttpRequest.BodyPublisher orderBody(byte[] bytes, Instant expiresAt) {
+        // JDK의 내부 재시도도 같은 본문을 다시 읽을 수 없게 한다. 두 번째 구독은 null 스트림으로 실패한다.
+        var source = new AtomicReference<>(new ByteArrayInputStream(bytes));
+        var once = HttpRequest.BodyPublishers.ofInputStream(
+                () -> expiresAt.isAfter(Instant.now()) ? source.getAndSet(null) : null);
+        return HttpRequest.BodyPublishers.fromPublisher(once, bytes.length);
+    }
+
+    private static PaperReceipt receipt(Response response, String apiId) {
+        var headers = response.headers();
+        if (!headers.allValues("api-id").equals(List.of(apiId))
+                || headers.allValues("cont-yn").stream().anyMatch(value -> !"N".equals(value))
+                || headers.allValues("next-key").stream().anyMatch(value -> !value.isBlank())) throw invalid();
+        var data = response.data();
+        if (data.has("dmst_stex_tp") && !"KRX".equals(required(data, "dmst_stex_tp"))) throw invalid();
+        var number = data.path("ord_no");
+        // 미접수를 보증하는 코드가 확인되기 전에는 외부 오류 문구만으로 계좌 잠금을 풀지 않는다.
+        if (data.path("return_code").asInt() != 0) return new PaperReceipt("UNKNOWN", null);
+        if (!number.isString()
+                || !number.asString().matches("[0-9]{1,20}")
+                || number.asString().matches("0+")) throw invalid();
+        return new PaperReceipt("ACCEPTED", number.asString());
+    }
+
+    private TradingLimits currentLimits(String symbol, boolean buy, String limitPrice) {
+        var stock = read("ka10001", Map.of("stk_cd", symbol), "").data();
+        if (!symbol.equals(required(stock, "stk_cd"))) throw invalid();
+        var current = price(stock, "cur_prc");
+        var lower = price(stock, "lst_pric");
+        var upper = price(stock, "upl_pric");
+        if (current.compareTo(lower) < 0 || current.compareTo(upper) > 0) throw invalid();
+        var reference = limitPrice == null ? current : new BigInteger(limitPrice);
+        if (reference.compareTo(lower) < 0 || reference.compareTo(upper) > 0)
+            throw new BusinessException(PRICE_OUT_OF_RANGE);
+        if (!buy) return sellLimits(symbol, reference);
+        // 시장가 예상액은 현재가로 표시하되 매수 여력은 상한가 기준으로 조회한다.
+        return buyLimits(symbol, reference, limitPrice == null ? upper : reference);
     }
 
     private TradingLimits sellLimits(String symbol, BigInteger reference) {
@@ -215,7 +291,12 @@ public final class KiwoomAccountClient implements AccountReader {
     }
 
     private Response read(String id, Map<String, String> payload, String cursor) {
-        // 모의 서버는 초당 한 번만 조회한다. 테스트용 루프백은 실제 증권사 호출이 없다.
+        String path = id.equals("ka10001") ? "/api/dostk/stkinfo" : "/api/dostk/acnt";
+        return post(authenticated(path, id, cursor), payload);
+    }
+
+    private HttpRequest.Builder authenticated(String path, String id, String cursor) {
+        // 조회와 주문의 호출 간격을 공유한다. 테스트용 루프백은 실제 증권사 호출이 없다.
         if (PAPER.equals(endpoint)) {
             long wait = nextRead - System.nanoTime();
             try {
@@ -226,25 +307,39 @@ public final class KiwoomAccountClient implements AccountReader {
             }
             nextRead = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1050);
         }
-        String path = id.equals("ka10001") ? "/api/dostk/stkinfo" : "/api/dostk/acnt";
-        return post(
-                HttpRequest.newBuilder(endpoint.resolve(path))
-                        .header("authorization", "Bearer " + token)
-                        .header("api-id", id)
-                        .header("cont-yn", cursor.isEmpty() ? "N" : "Y")
-                        .header("next-key", cursor),
-                payload);
+        return HttpRequest.newBuilder(endpoint.resolve(path))
+                .header("authorization", "Bearer " + token)
+                .header("api-id", id)
+                .header("cont-yn", cursor.isEmpty() ? "N" : "Y")
+                .header("next-key", cursor);
     }
 
     private record Response(HttpHeaders headers, JsonNode data) {}
 
     private Response post(HttpRequest.Builder builder, Map<String, String> payload) {
-        var request = builder.timeout(Duration.ofSeconds(5))
+        var body = HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(payload));
+        var response = exchange(request(builder, body), remainingTime());
+        if (response.data().path("return_code").asInt() != 0) {
+            token = null;
+            throw new BusinessException(PROVIDER_UNAVAILABLE);
+        }
+        return response;
+    }
+
+    private static HttpRequest request(HttpRequest.Builder builder, HttpRequest.BodyPublisher body) {
+        return builder.timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/json;charset=UTF-8")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(payload)))
+                .POST(body)
                 .build();
+    }
+
+    private long remainingTime() {
         long remaining = Math.min(deadline - System.nanoTime(), TimeUnit.SECONDS.toNanos(5));
         if (remaining <= 0) throw new BusinessException(PROVIDER_UNAVAILABLE);
+        return remaining;
+    }
+
+    private Response exchange(HttpRequest request, long remaining) {
         var pending = HTTP.sendAsync(request, info -> new LimitedBody());
         try {
             var response = pending.get(remaining, TimeUnit.NANOSECONDS);
@@ -256,10 +351,6 @@ public final class KiwoomAccountClient implements AccountReader {
             if (data == null
                     || !data.path("return_code").isIntegralNumber()
                     || !data.path("return_code").canConvertToInt()) throw invalid();
-            if (data.path("return_code").asInt() != 0) {
-                token = null;
-                throw new BusinessException(PROVIDER_UNAVAILABLE);
-            }
             return new Response(response.headers(), data);
         } catch (JacksonException e) {
             // 파싱 예외에는 금융 응답 원문이 포함될 수 있다.

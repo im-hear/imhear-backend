@@ -63,6 +63,15 @@ public class PasskeyConfiguration {
     }
 
     @Bean
+    OrderPasskeyService orderPasskeyService(
+            PasskeyStateStore states,
+            PasskeyAccountService accounts,
+            AuthRateLimiter limits,
+            PasskeySettings settings) {
+        return new OrderPasskeyService(states, accounts, limits, settings);
+    }
+
+    @Bean
     PasswordAccountService passwordAccountService(
             MemberRepository members,
             EmailCredentialRepository passwords,

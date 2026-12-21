@@ -21,7 +21,11 @@ public final class SensitiveAccountFilter extends OncePerRequestFilter {
     private static final OrRequestMatcher PROTECTED_PATHS = new OrRequestMatcher(
             PathPatternRequestMatcher.pathPattern("/api/v1/accounts/**"),
             PathPatternRequestMatcher.pathPattern("/api/v1/orders/**"));
-    // 초안 저장은 자산을 예약하거나 주문을 전송하지 않는다. 승인·제출 등 다른 쓰기는 계속 차단한다.
+    // 승인 옵션과 실행은 서비스에서 초안별 일회성 인증을 검증한다. 나머지 쓰기는 차단한다.
+    private static final String DRAFT = "/api/v1/accounts/{accountId}/order-drafts/{draftId}";
+    private static final OrRequestMatcher PAPER_APPROVAL = new OrRequestMatcher(
+            PathPatternRequestMatcher.pathPattern(HttpMethod.POST, DRAFT + "/approval/options"),
+            PathPatternRequestMatcher.pathPattern(HttpMethod.POST, DRAFT + "/execute"));
     private static final PathPatternRequestMatcher CREATE_DRAFT =
             PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/accounts/{accountId}/order-drafts");
     private final ObjectProvider<EmailPasswordService> members;
@@ -75,7 +79,8 @@ public final class SensitiveAccountFilter extends OncePerRequestFilter {
 
         if (!request.getMethod().equals("GET")
                 && !request.getMethod().equals("HEAD")
-                && !CREATE_DRAFT.matches(request)) {
+                && !CREATE_DRAFT.matches(request)
+                && !PAPER_APPROVAL.matches(request)) {
             errors.write(MemberApiError.PASSKEY_REAUTHENTICATION_REQUIRED, null, request, response);
             return;
         }

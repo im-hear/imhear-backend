@@ -27,6 +27,9 @@ class AccountServiceTests {
     @Test
     void missingAndForeignAccountAreIndistinguishableBeforeAnyRequest() {
         for (var id : List.of("first", "missing")) {
+            assertThatThrownBy(() -> service.submitPaper("b", id, "005930", true, null, "1", Instant.MAX))
+                    .isInstanceOfSatisfying(
+                            BusinessException.class, e -> assertThat(e.code()).isEqualTo("PAPER_ACCOUNT_NOT_FOUND"));
             assertThatThrownBy(() -> service.balance("b", id))
                     .isInstanceOfSatisfying(
                             BusinessException.class, e -> assertThat(e.code()).isEqualTo("PAPER_ACCOUNT_NOT_FOUND"));

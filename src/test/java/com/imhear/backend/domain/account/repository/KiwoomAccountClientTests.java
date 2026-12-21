@@ -3,6 +3,7 @@ package com.imhear.backend.domain.account.repository;
 import static com.imhear.backend.domain.account.exception.AccountError.*;
 import static org.assertj.core.api.Assertions.*;
 
+import com.imhear.backend.domain.account.dto.PaperReceipt;
 import com.imhear.backend.domain.account.dto.TradingLimits;
 import com.imhear.backend.domain.account.exception.AccountError;
 import com.imhear.backend.global.error.BusinessException;
@@ -11,11 +12,13 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Flow;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -49,6 +52,11 @@ class KiwoomAccountClientTests {
              "ord_alowa":"00480000","profa_100ord_alowq":"000008","min_ord_alowq":"000007"}
             """;
     private String unitPrice = "60000";
+    private String orderResponse = "{\"return_code\":0,\"ord_no\":\"0000421\"}";
+    private volatile String orderBody;
+    private int orderStatus = 200;
+    private String responseApiId;
+    private boolean dropOrderResponse;
 
     @BeforeEach
     void start() throws IOException {
@@ -65,6 +73,138 @@ class KiwoomAccountClientTests {
     @AfterEach
     void stop() {
         server.stop(0);
+    }
+
+    @Test
+    void limitBuyChecksCashBeforeSingleKrxSubmission() {
+        assertThat(client.submitPaper("005930", true, "60000", "7", Instant.MAX))
+                .isEqualTo(new PaperReceipt("ACCEPTED", "0000421"));
+        assertThat(calls).containsExactly("token", "ka00001", "ka10001", "kt00011", "kt10000");
+        assertThat(orderBody)
+                .contains(
+                        "\"dmst_stex_tp\":\"KRX\"",
+                        "\"stk_cd\":\"005930\"",
+                        "\"ord_qty\":\"7\"",
+                        "\"ord_uv\":\"60000\"",
+                        "\"trde_tp\":\"0\"",
+                        "\"cond_uv\":\"\"");
+    }
+
+    @Test
+    void marketSellUsesTradableSharesAndNeverInfersRejectionFromFreeText() {
+        orderResponse = "{\"return_code\":1,\"return_msg\":\"private-details\"}";
+        assertThat(client.submitPaper("005930", false, null, "1", Instant.MAX))
+                .isEqualTo(new PaperReceipt("UNKNOWN", null));
+        assertThat(calls).containsExactly("token", "ka00001", "ka10001", "kt00018", "kt00018", "kt10001");
+        assertThat(orderBody).contains("\"ord_qty\":\"1\"", "\"ord_uv\":\"\"", "\"trde_tp\":\"3\"");
+    }
+
+    @Test
+    void invalidTermsExpiryAndAccountMismatchPreventDispatch() {
+        rejects(() -> client.submitPaper("005930", true, null, "0", Instant.MAX), INVALID_ORDER);
+        rejects(() -> client.submitPaper("005930", true, null, "1", Instant.EPOCH), EXPIRED);
+        assertThat(calls).isEmpty();
+        actual = "0000000002";
+        rejects(() -> client.submitPaper("005930", true, null, "1", Instant.MAX), ACCOUNT_MISMATCH);
+        assertThat(calls).containsExactly("token", "ka00001");
+    }
+
+    @Test
+    void rechecksReducedCashAndSellableQuantityWithoutDispatch() {
+        client.limits("005930", true, "60000");
+        available = available.replace("00480000", "00419999");
+        rejects(() -> client.submitPaper("005930", true, "60000", "7", Instant.MAX), CAPACITY_EXCEEDED);
+        rejects(() -> client.submitPaper("005930", false, null, "2", Instant.MAX), CAPACITY_EXCEEDED);
+        assertThat(calls)
+                .containsExactly(
+                        "token", "ka00001", "ka10001", "kt00011", "ka00001", "ka10001", "kt00011", "ka00001", "ka10001",
+                        "kt00018", "kt00018");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "private-details",
+                "{\"return_code\":0}",
+                "{\"return_code\":0,\"ord_no\":\"00000\"}",
+                "{\"return_code\":0,\"ord_no\":\"42\",\"dmst_stex_tp\":\"NXT\"}",
+                "{\"return_code\":1}",
+                "{\"return_code\":1,\"return_msg\":\"  \"}",
+                "{\"return_code\":1,\"return_msg\":\"주문 처리 중\"}",
+                "{\"return_code\":1,\"return_msg\":\"Gateway Time Out\"}",
+                "{\"return_code\":1,\"return_msg\":\"응답 시간 초과\"}",
+                "{\"return_code\":1,\"ord_no\":\"42\"}",
+                "{\"return_code\":1,\"return_code\":0,\"ord_no\":\"42\"}"
+            })
+    void ambiguousReceiptDoesNotRetry(String value) {
+        orderResponse = value;
+        assertThat(client.submitPaper("005930", true, "60000", "1", Instant.MAX))
+                .isEqualTo(new PaperReceipt("UNKNOWN", null));
+        assertThat(calls).containsExactly("token", "ka00001", "ka10001", "kt00011", "kt10000");
+    }
+
+    @Test
+    void bodyCannotBeReplayedByAnInternalHttpRetry() {
+        var bytes = "order".getBytes(StandardCharsets.UTF_8);
+        var body = KiwoomAccountClient.orderBody(bytes, Instant.MAX);
+        assertThat(body.contentLength()).isEqualTo(bytes.length);
+        var first = new BodyProbe();
+        body.subscribe(first);
+        assertThat(first.size).isEqualTo(bytes.length);
+        assertThat(first.failed).isFalse();
+        var retry = new BodyProbe();
+        body.subscribe(retry);
+        assertThat(retry.size).isZero();
+        assertThat(retry.failed).isTrue();
+        var expired = new BodyProbe();
+        KiwoomAccountClient.orderBody(bytes, Instant.EPOCH).subscribe(expired);
+        assertThat(expired.size).isZero();
+        assertThat(expired.failed).isTrue();
+    }
+
+    private static class BodyProbe implements Flow.Subscriber<ByteBuffer> {
+        private int size;
+        private boolean failed;
+
+        public void onSubscribe(Flow.Subscription subscription) {
+            subscription.request(Long.MAX_VALUE);
+        }
+
+        public void onNext(ByteBuffer data) {
+            size += data.remaining();
+        }
+
+        public void onError(Throwable error) {
+            failed = true;
+        }
+
+        public void onComplete() {}
+    }
+
+    @Test
+    void serverDropsConnectionAfterReadingCompleteOrder() {
+        dropOrderResponse = true;
+        assertThat(client.submitPaper("005930", true, "60000", "1", Instant.MAX))
+                .isEqualTo(new PaperReceipt("UNKNOWN", null));
+        assertThat(orderBody).contains("\"ord_qty\":\"1\"", "\"ord_uv\":\"60000\"");
+        assertThat(calls).containsExactly("token", "ka00001", "ka10001", "kt00011", "kt10000");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"kt10001", ""})
+    void missingOrMismatchedResponseIdCannotConfirmSubmission(String value) {
+        responseApiId = value;
+        assertThat(client.submitPaper("005930", true, "60000", "1", Instant.MAX))
+                .isEqualTo(new PaperReceipt("UNKNOWN", null));
+        assertThat(calls).containsExactly("token", "ka00001", "ka10001", "kt00011", "kt10000");
+    }
+
+    @Test
+    void httpFailureAfterDispatchDoesNotRetry() {
+        orderStatus = 503;
+        assertThat(client.submitPaper("005930", true, "60000", "1", Instant.MAX))
+                .isEqualTo(new PaperReceipt("UNKNOWN", null));
+        assertThat(calls).containsExactly("token", "ka00001", "ka10001", "kt00011", "kt10000");
     }
 
     @Test
@@ -261,9 +401,25 @@ class KiwoomAccountClientTests {
                 assertThat(headers.getFirst("authorization")).isEqualTo("Bearer mock-token");
                 assertThat(body).doesNotContain(ACCOUNT, "test-secret", "mock-token");
                 String id = headers.getFirst("api-id");
-                assertThat(path).isEqualTo(id.equals("ka10001") ? "/api/dostk/stkinfo" : "/api/dostk/acnt");
+                assertThat(path)
+                        .isEqualTo(
+                                switch (id) {
+                                    case "kt10000", "kt10001" -> "/api/dostk/ordr";
+                                    case "ka10001" -> "/api/dostk/stkinfo";
+                                    default -> "/api/dostk/acnt";
+                                });
                 calls.add(id);
                 value = switch (id) {
+                    case "kt10000", "kt10001" -> {
+                        assertThat(headers.getFirst("Content-Length"))
+                                .isEqualTo(Integer.toString(body.getBytes(StandardCharsets.UTF_8).length));
+                        orderBody = body;
+                        if (dropOrderResponse) throw new IOException("Dropped after complete order");
+                        String apiId = responseApiId == null ? id : responseApiId;
+                        if (!apiId.isEmpty()) exchange.getResponseHeaders().add("api-id", apiId);
+                        status = orderStatus;
+                        yield orderResponse;
+                    }
                     case "ka10001" -> {
                         assertThat(body).contains("\"stk_cd\"");
                         yield stock;
