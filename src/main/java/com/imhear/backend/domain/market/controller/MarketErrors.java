@@ -14,7 +14,13 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 class MarketErrors {
     @ExceptionHandler(MarketFailure.class)
     ResponseEntity<MarketData.ApiError> failure(MarketFailure error) {
-        return ResponseEntity.status(error.status())
+        int status =
+                switch (error.reason()) {
+                    case INVALID_MARKET_QUERY -> 400;
+                    case QUOTE_NOT_FOUND -> 404;
+                    case MARKET_UNAVAILABLE -> 503;
+                };
+        return ResponseEntity.status(status)
                 .header("Cache-Control", "no-store")
                 .body(new MarketData.ApiError(error.code(), error.getMessage()));
     }

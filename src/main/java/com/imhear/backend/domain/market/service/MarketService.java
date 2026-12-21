@@ -121,7 +121,7 @@ public class MarketService {
         if (cached != null) {
             return cached;
         }
-        throw new MarketFailure(404, "QUOTE_NOT_FOUND", "아직 수신한 시세가 없어요.");
+        throw MarketFailure.quoteNotFound();
     }
 
     /** Reconnection snapshots must not fall back to a potentially lagging Redis value. */
@@ -136,7 +136,7 @@ public class MarketService {
         } catch (RuntimeException error) {
             throw MarketFailure.unavailable(error);
         }
-        throw new MarketFailure(404, "QUOTE_NOT_FOUND", "아직 수신한 시세가 없어요.");
+        throw MarketFailure.quoteNotFound();
     }
 
     MarketData.Quote decodeQuote(String raw, String symbol) {
