@@ -1,0 +1,243 @@
+package com.imhear.backend.domain.account.repository;
+
+import static com.imhear.backend.domain.account.exception.AccountError.*;
+
+import com.imhear.backend.domain.account.dto.Balance;
+import com.imhear.backend.domain.account.dto.Holding;
+import com.imhear.backend.global.error.BusinessException;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 한 인스턴스는 한 계좌에만 바인딩한다. 토큰과 호출 간격은 회원 요청 간에 공유한다. */
+public final class KiwoomAccountClient implements AccountReader {
+    private static final URI PAPER = URI.create("https://mockapi.kiwoom.com");
+    private static final HttpClient HTTP = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .connectTimeout(Duration.ofSeconds(3))
+            .build();
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final DateTimeFormatter EXPIRY =
+            DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(ResolverStyle.STRICT);
+    private static final Map<String, String> KRX = Map.of("qry_tp", "1", "dmst_stex_tp", "KRX");
+    private final String appKey;
+    private final String secretKey;
+    private final String accountNumber;
+    private final URI endpoint;
+    private final ReentrantLock lock = new ReentrantLock();
+    private String token;
+    private long nextRead;
+    private long deadline;
+    private Instant expiry = Instant.EPOCH;
+
+    public KiwoomAccountClient(String appKey, String secretKey, String accountNumber) {
+        this(appKey, secretKey, accountNumber, PAPER);
+    }
+
+    KiwoomAccountClient(String appKey, String secretKey, String accountNumber, URI endpoint) {
+        if (!PAPER.equals(endpoint) && !endpoint.toString().matches("http://127\\.0\\.0\\.1:[0-9]+")) {
+            throw new IllegalArgumentException("Only the mock account API is allowed");
+        }
+        if (appKey.isBlank() || secretKey.isBlank() || !accountNumber.matches("[0-9]{10}")) {
+            throw new IllegalArgumentException("Invalid mock account configuration");
+        }
+        this.appKey = appKey;
+        this.secretKey = secretKey;
+        this.accountNumber = accountNumber;
+        this.endpoint = endpoint;
+    }
+
+    @Override
+    public Balance balance() {
+        return verified(() -> {
+            var deposit = read("kt00001", Map.of("qry_tp", "2"), "").data();
+            var cash = nonnegative(deposit, "entr");
+            var valuation = read("kt00004", KRX, "").data();
+            return new Balance(cash, nonnegative(valuation, "aset_evlt_amt"));
+        });
+    }
+
+    @Override
+    public List<Holding> holdings() {
+        return verified(this::pages);
+    }
+
+    private <T> T verified(Supplier<T> query) {
+        try {
+            if (!lock.tryLock(4, TimeUnit.SECONDS)) throw new BusinessException(PROVIDER_UNAVAILABLE);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(PROVIDER_UNAVAILABLE, e);
+        }
+        try {
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(28);
+            if (token == null || !expiry.isAfter(Instant.now().plusSeconds(90))) authenticate();
+            // 계좌번호는 TR 요청 인자가 아니다. 동일 토큰의 실제 계좌를 먼저 대조한다.
+            String actual = required(read("ka00001", Map.of(), "").data(), "acctNo");
+            if (!accountNumber.equals(actual)) throw new BusinessException(ACCOUNT_MISMATCH);
+            return query.get();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private List<Holding> pages() {
+        var result = new ArrayList<Holding>();
+        var symbols = new HashSet<String>();
+        var cursors = new HashSet<String>();
+        String cursor = "";
+        for (int page = 0; page < 20; page++) {
+            var response = read("kt00018", KRX, cursor);
+            var rows = response.data().path("acnt_evlt_remn_indv_tot");
+            if (!rows.isArray() || rows.size() > 1000 || result.size() + rows.size() > 10000) {
+                throw invalid();
+            }
+            for (var row : rows) {
+                var holding = holding(row);
+                if (!symbols.add(holding.symbol())) throw invalid();
+                result.add(holding);
+            }
+            var continuation = response.headers().firstValue("cont-yn").orElse("N");
+            if ("N".equals(continuation)) return List.copyOf(result);
+            cursor = response.headers().firstValue("next-key").orElse("");
+            if (!"Y".equals(continuation) || !cursor.matches("[ -~]{1,50}") || cursor.isBlank() || !cursors.add(cursor))
+                throw invalid();
+        }
+        throw invalid();
+    }
+
+    private static Holding holding(JsonNode row) {
+        String symbol = required(row, "stk_cd");
+        if (!symbol.matches("A?[0-9]{6}")) throw invalid();
+        String quantity = nonnegative(row, "rmnd_qty");
+        String available = nonnegative(row, "trde_able_qty");
+        if (quantity.contains(".")
+                || available.contains(".")
+                || new BigDecimal(available).compareTo(new BigDecimal(quantity)) > 0) throw invalid();
+        return new Holding(
+                symbol.substring(symbol.length() - 6),
+                required(row, "stk_nm"),
+                quantity,
+                available,
+                nonnegative(row, "pur_pric"),
+                amount(row, "cur_prc").abs().toPlainString(),
+                nonnegative(row, "evlt_amt"),
+                amount(row, "evltv_prft").toPlainString(),
+                amount(row, "prft_rt").toPlainString());
+    }
+
+    private void authenticate() {
+        var data = post(
+                        HttpRequest.newBuilder(endpoint.resolve("/oauth2/token")),
+                        Map.of("grant_type", "client_credentials", "appkey", appKey, "secretkey", secretKey))
+                .data();
+        String candidate = required(data, "token");
+        if (!required(data, "token_type").equalsIgnoreCase("bearer") || !candidate.matches("[!-~]{1,1000}"))
+            throw invalid();
+        try {
+            expiry = LocalDateTime.parse(required(data, "expires_dt"), EXPIRY)
+                    .atZone(ZoneId.of("Asia/Seoul"))
+                    .toInstant();
+        } catch (DateTimeException e) {
+            throw invalid();
+        }
+        var now = Instant.now();
+        if (!expiry.isAfter(now.plusSeconds(90)) || expiry.isAfter(now.plusSeconds(172800))) {
+            expiry = Instant.EPOCH;
+            throw invalid();
+        }
+        token = candidate;
+    }
+
+    private Response read(String id, Map<String, String> payload, String cursor) {
+        // 모의 서버는 초당 한 번만 조회한다. 테스트용 루프백은 실제 증권사 호출이 없다.
+        if (PAPER.equals(endpoint)) {
+            long wait = nextRead - System.nanoTime();
+            try {
+                if (nextRead != 0 && wait > 0) TimeUnit.NANOSECONDS.sleep(wait);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException(PROVIDER_UNAVAILABLE, e);
+            }
+            nextRead = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1050);
+        }
+        return post(
+                HttpRequest.newBuilder(endpoint.resolve("/api/dostk/acnt"))
+                        .header("authorization", "Bearer " + token)
+                        .header("api-id", id)
+                        .header("cont-yn", cursor.isEmpty() ? "N" : "Y")
+                        .header("next-key", cursor),
+                payload);
+    }
+
+    private record Response(HttpHeaders headers, JsonNode data) {}
+
+    private Response post(HttpRequest.Builder builder, Map<String, String> payload) {
+        var request = builder.timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/json;charset=UTF-8")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(payload)))
+                .build();
+        long remaining = Math.min(deadline - System.nanoTime(), TimeUnit.SECONDS.toNanos(5));
+        if (remaining <= 0) throw new BusinessException(PROVIDER_UNAVAILABLE);
+        var pending = HTTP.sendAsync(request, info -> new LimitedBody());
+        try {
+            var response = pending.get(remaining, TimeUnit.NANOSECONDS);
+            if (response.statusCode() != 200) {
+                if (response.statusCode() == 401 || response.statusCode() == 403) token = null;
+                throw new BusinessException(PROVIDER_UNAVAILABLE);
+            }
+            var data = JSON.readTree(response.body());
+            if (data == null
+                    || !data.path("return_code").isIntegralNumber()
+                    || !data.path("return_code").canConvertToInt()) throw invalid();
+            if (data.path("return_code").asInt() != 0) {
+                token = null;
+                throw new BusinessException(PROVIDER_UNAVAILABLE);
+            }
+            return new Response(response.headers(), data);
+        } catch (JacksonException e) {
+            // 파싱 예외에는 금융 응답 원문이 포함될 수 있다.
+            throw invalid();
+        } catch (InterruptedException e) {
+            pending.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new BusinessException(PROVIDER_UNAVAILABLE, e);
+        } catch (ExecutionException | TimeoutException e) {
+            pending.cancel(true);
+            throw new BusinessException(PROVIDER_UNAVAILABLE);
+        }
+    }
+
+    private static String required(JsonNode node, String field) {
+        if (!node.path(field).isString()) throw invalid();
+        String value = node.path(field).asString().trim();
+        if (value.isEmpty() || value.length() > 1000) throw invalid();
+        return value;
+    }
+
+    private static BigDecimal amount(JsonNode node, String field) {
+        String value = required(node, field);
+        if (!value.matches("[+-]?[0-9]{1,18}(\\.[0-9]{1,8})?")) throw invalid();
+        return new BigDecimal(value).stripTrailingZeros();
+    }
+
+    private static String nonnegative(JsonNode node, String field) {
+        var value = amount(node, field);
+        if (value.signum() < 0) throw invalid();
+        return value.toPlainString();
+    }
+
+    private static BusinessException invalid() {
+        return new BusinessException(INVALID_RESPONSE);
+    }
+}
