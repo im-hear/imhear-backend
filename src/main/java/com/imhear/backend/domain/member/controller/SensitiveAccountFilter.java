@@ -10,10 +10,16 @@ import java.io.IOException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataAccessException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /** 계좌·주문 API의 공통 선행 조건. 실제 소유권과 거래 내용에 결합한 재인증은 각 API가 별도 검증한다. */
 public final class SensitiveAccountFilter extends OncePerRequestFilter {
+    // MVC와 같은 경로 해석을 사용해 계좌·주문 접근 조건을 일관되게 적용한다.
+    private static final OrRequestMatcher PROTECTED_PATHS = new OrRequestMatcher(
+            PathPatternRequestMatcher.pathPattern("/api/v1/accounts/**"),
+            PathPatternRequestMatcher.pathPattern("/api/v1/orders/**"));
     private final ObjectProvider<EmailPasswordService> members;
     private final SecurityProblemWriter errors;
 
@@ -24,8 +30,7 @@ public final class SensitiveAccountFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI().substring(request.getContextPath().length());
-        return !path.matches("^/api/v1/(accounts|orders)(/.*)?$");
+        return !PROTECTED_PATHS.matches(request);
     }
 
     @Override
