@@ -12,6 +12,10 @@ class AccountApiConfiguration {
     @Bean
     ApiProblemCatalog accountProblems() {
         return ApiProblemCatalog.of(
+                new Problem(
+                        AccountError.PRICE_OUT_OF_RANGE,
+                        HttpStatus.UNPROCESSABLE_CONTENT,
+                        "지정가가 종목의 상한가 또는 하한가를 벗어났어요."),
                 new Problem(AccountError.NOT_FOUND, HttpStatus.NOT_FOUND, "조회할 수 있는 모의계좌가 아니에요."),
                 new Problem(AccountError.DISABLED, HttpStatus.SERVICE_UNAVAILABLE, "모의계좌 조회가 준비되지 않았어요."),
                 new Problem(

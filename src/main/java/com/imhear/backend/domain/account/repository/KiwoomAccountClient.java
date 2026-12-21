@@ -4,8 +4,10 @@ import static com.imhear.backend.domain.account.exception.AccountError.*;
 
 import com.imhear.backend.domain.account.dto.Balance;
 import com.imhear.backend.domain.account.dto.Holding;
+import com.imhear.backend.domain.account.dto.TradingLimits;
 import com.imhear.backend.global.error.BusinessException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.*;
 import java.time.*;
@@ -70,6 +72,59 @@ public final class KiwoomAccountClient implements AccountReader {
     @Override
     public List<Holding> holdings() {
         return verified(this::pages);
+    }
+
+    @Override
+    public TradingLimits limits(String symbol, boolean buy, String limitPrice) {
+        return verified(() -> {
+            var stock = read("ka10001", Map.of("stk_cd", symbol), "").data();
+            if (!symbol.equals(required(stock, "stk_cd"))) throw invalid();
+            var current = price(stock, "cur_prc");
+            var lower = price(stock, "lst_pric");
+            var upper = price(stock, "upl_pric");
+            if (current.compareTo(lower) < 0 || current.compareTo(upper) > 0) throw invalid();
+            var reference = limitPrice == null ? current : new BigInteger(limitPrice);
+            if (reference.compareTo(lower) < 0 || reference.compareTo(upper) > 0)
+                throw new BusinessException(PRICE_OUT_OF_RANGE);
+            if (!buy) return sellLimits(symbol, reference);
+            // 시장가 예상액은 현재가로 표시하되 매수 여력은 상한가 기준으로 조회한다.
+            return buyLimits(symbol, reference, limitPrice == null ? upper : reference);
+        });
+    }
+
+    private TradingLimits sellLimits(String symbol, BigInteger reference) {
+        var quantity = pages().stream()
+                .filter(row -> row.symbol().equals(symbol))
+                .map(row -> new BigInteger(row.orderableQuantity()))
+                .findFirst()
+                .orElse(BigInteger.ZERO);
+        return new TradingLimits(
+                reference.toString(), reference.multiply(quantity).toString(), quantity.toString());
+    }
+
+    private TradingLimits buyLimits(String symbol, BigInteger reference, BigInteger unitPrice) {
+        var data = read("kt00011", Map.of("stk_cd", symbol, "uv", unitPrice.toString()), "")
+                .data();
+        // 현금 100% 한도와 미수 없는 한도를 모두 만족하도록 금액과 수량을 각각 제한한다.
+        var available = unsigned(data, "profa_100ord_alow_amt")
+                .min(unsigned(data, "min_ord_alow_amt"))
+                .min(unsigned(data, "ord_alowa"));
+        var quantity = unsigned(data, "profa_100ord_alowq")
+                .min(unsigned(data, "min_ord_alowq"))
+                .min(available.divide(unitPrice));
+        return new TradingLimits(reference.toString(), available.toString(), quantity.toString());
+    }
+
+    private static BigInteger price(JsonNode data, String key) {
+        var value = amount(data, key).abs().toPlainString();
+        if (!value.matches("[1-9][0-9]{0,11}")) throw invalid();
+        return new BigInteger(value);
+    }
+
+    private static BigInteger unsigned(JsonNode data, String key) {
+        var value = nonnegative(data, key);
+        if (value.contains(".")) throw invalid();
+        return new BigInteger(value);
     }
 
     private <T> T verified(Supplier<T> query) {
@@ -171,8 +226,9 @@ public final class KiwoomAccountClient implements AccountReader {
             }
             nextRead = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1050);
         }
+        String path = id.equals("ka10001") ? "/api/dostk/stkinfo" : "/api/dostk/acnt";
         return post(
-                HttpRequest.newBuilder(endpoint.resolve("/api/dostk/acnt"))
+                HttpRequest.newBuilder(endpoint.resolve(path))
                         .header("authorization", "Bearer " + token)
                         .header("api-id", id)
                         .header("cont-yn", cursor.isEmpty() ? "N" : "Y")
