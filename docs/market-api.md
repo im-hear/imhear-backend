@@ -3,6 +3,8 @@
 연결 이슈: BE #5·#16, im-hear/imhear-market-data#33, im-hear/imhear-frontend#16. 증권사 원천을 직접 재조회하거나 계좌·주문을 실행하지 않는다.
 DATA의 `processing_latest` / `processing_bars` 및 Redis hash payload를 소비한다. 테이블 마이그레이션·쓰기·캐시 복구는 DATA 소유다.
 
+기간 차트는 [일봉·주봉·월봉 계약](period-charts.md)을 따른다. 분봉과 조회 시간 경계가 다르다.
+
 ## HTTP 계약
 
 로컬 Swagger UI는 `http://127.0.0.1:8080/swagger-ui/index.html`, OpenAPI는 `/v3/api-docs`다.
