@@ -1,7 +1,7 @@
 # imhear-backend
 
 Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 백엔드입니다.
-파이프라인의 현재가·분봉과 PostgreSQL 종목 뉴스·공시 조회 API, Swagger UI와 Actuator health를 제공합니다.
+파이프라인의 현재가·분봉·[일봉·주봉·월봉](docs/period-charts.md)과 PostgreSQL 종목 뉴스·공시 조회 API, Swagger UI와 Actuator health를 제공합니다.
 기본 실행은 저장소 연결을 끈 상태이며 시세 API가 503을 반환합니다. [시세 API·실행 계약](docs/market-api.md)을 확인하세요.
 
 ## 준비

@@ -117,6 +117,7 @@ public class SecurityConfiguration {
                                         HttpMethod.GET,
                                         "/api/v1/quotes/**",
                                         "/api/v1/bars/**",
+                                        "/api/v1/charts/*",
                                         "/api/v1/news",
                                         "/api/v1/disclosures",
                                         "/api/v1/companies",

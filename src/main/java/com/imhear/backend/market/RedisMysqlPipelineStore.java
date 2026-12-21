@@ -150,6 +150,10 @@ final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseable {
                 Timestamp.from(end));
     }
 
+    JdbcTemplate readOnlyJdbc() {
+        return jdbc;
+    }
+
     @Override
     public void close() {
         redisFactory.destroy();
