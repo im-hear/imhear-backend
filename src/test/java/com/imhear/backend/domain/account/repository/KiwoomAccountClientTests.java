@@ -3,10 +3,12 @@ package com.imhear.backend.domain.account.repository;
 import static com.imhear.backend.domain.account.exception.AccountError.*;
 import static org.assertj.core.api.Assertions.*;
 
+import com.imhear.backend.domain.account.dto.PaperOrderRow;
 import com.imhear.backend.domain.account.dto.PaperReceipt;
 import com.imhear.backend.domain.account.dto.TradingLimits;
 import com.imhear.backend.domain.account.exception.AccountError;
 import com.imhear.backend.global.error.BusinessException;
+import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -19,8 +21,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class KiwoomAccountClientTests {
@@ -31,6 +35,21 @@ class KiwoomAccountClientTests {
              "pur_pric":"060000.5000","cur_prc":"-000061000","evlt_amt":"122000",
              "evltv_prft":"-0001999","prft_rt":"-1.66"}
             """;
+    private static final LocalDate ORDER_DATE = LocalDate.of(2026, 12, 21);
+    private static final String BUY =
+            """
+            {"ord_dt":"20261221","dmst_stex_tp":"KRX","ord_no":"0000050","stk_cd":"A069500","io_tp_nm":"현금매수","ord_qty":"0000000005",
+             "ord_uv":"0000060000","cntr_qty":"0000000002","ord_remnq":"0000000003"}
+            """;
+    private static final String SELL =
+            """
+            {"ord_no":"0000051","stk_cd":"A005930","io_tp_nm":"현금매도","ord_qty":"0000000001",
+             "ord_uv":"0000000000","cntr_qty":"0000000001","ord_remnq":"0000000000"}
+            """;
+    private String firstOrders = orderPage(BUY);
+    private String secondOrders = orderPage(SELL);
+    private Consumer<Headers> historyHeaders = headers -> {};
+    private int secondPageStatus = 200;
     private final List<String> calls = new CopyOnWriteArrayList<>();
     private HttpServer server;
     private KiwoomAccountClient client;
@@ -73,6 +92,160 @@ class KiwoomAccountClientTests {
     @AfterEach
     void stop() {
         server.stop(0);
+    }
+
+    private static String orderPage(String rows) {
+        return "{\"return_code\":0,\"acnt_ord_cntr_prps_dtl\":[" + rows + "]}";
+    }
+
+    @Test
+    void readsBothKrxOrderPagesAfterAccountVerificationAndPreservesOrderNumbers() {
+        assertThat(client.orders(ORDER_DATE))
+                .containsExactly(
+                        new PaperOrderRow("0000050", "069500", "BUY", 5, 60000, 2, 3),
+                        new PaperOrderRow("0000051", "005930", "SELL", 1, 0, 1, 0));
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007", "kt00007");
+    }
+
+    @Test
+    void keepsSplitFillRowsWithTheSameOrderNumberForReconciliation() {
+        secondOrders = orderPage(BUY.replace("0000000002", "0000000001").replace("0000000003", "0000000002"));
+        assertThat(client.orders(ORDER_DATE))
+                .containsExactly(
+                        new PaperOrderRow("0000050", "069500", "BUY", 5, 60000, 2, 3),
+                        new PaperOrderRow("0000050", "069500", "BUY", 5, 60000, 1, 2));
+    }
+
+    @Test
+    void preservesIdenticalSplitRowsAndAcceptsPositiveSignsWithinTenCharacters() {
+        secondOrders = orderPage(BUY.replace("0000060000", "+000060000"));
+        var row = new PaperOrderRow("0000050", "069500", "BUY", 5, 60000, 2, 3);
+        assertThat(client.orders(ORDER_DATE)).containsExactly(row, row);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"A069500,A005930", "현금매수,현금매도", "0000000005,0000000006", "0000060000,0000061000"})
+    void conflictingTermsForSameOrderNumberInvalidateAllPages(String oldValue, String newValue) {
+        secondOrders = orderPage(BUY.replace(oldValue, newValue));
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007", "kt00007");
+    }
+
+    @Test
+    void permitsSinglePageWhenBothOptionalHeadersAreAbsent() {
+        next = null;
+        historyHeaders = headers -> headers.remove("cont-yn");
+        assertThat(client.orders(ORDER_DATE)).hasSize(1);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"api-id", "cont-yn", "next-key"})
+    void rejectsMissingHeadersOnContinuingPage(String name) {
+        historyHeaders = headers -> headers.remove(name);
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"api-id", "cont-yn", "next-key"})
+    void rejectsDuplicateHistoryHeaders(String name) {
+        historyHeaders = headers -> headers.add(name, headers.getFirst(name));
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"N", "X"})
+    void rejectsContradictoryCursorFlag(String flag) {
+        historyHeaders = headers -> headers.set("cont-yn", flag);
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007");
+    }
+
+    @Test
+    void secondPageHttpFailureDoesNotPublishPartialHistoryOrRetry() {
+        secondPageStatus = 503;
+        rejects(() -> client.orders(ORDER_DATE), PROVIDER_UNAVAILABLE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007", "kt00007");
+    }
+
+    @Test
+    void secondPageBusinessFailureDoesNotBecomeAnEmptyResult() {
+        secondOrders = "{\"return_code\":1,\"return_msg\":\"private-details\",\"acnt_ord_cntr_prps_dtl\":[]}";
+        rejects(() -> client.orders(ORDER_DATE), PROVIDER_UNAVAILABLE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007", "kt00007");
+    }
+
+    @Test
+    void recognizesExplicitlyEmptyOrderList() {
+        firstOrders = orderPage("");
+        next = null;
+        assertThat(client.orders(ORDER_DATE)).isEmpty();
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007");
+    }
+
+    @Test
+    void mismatchedAccountCannotReadOrders() {
+        actual = "0000000002";
+        rejects(() -> client.orders(ORDER_DATE), ACCOUNT_MISMATCH);
+        assertThat(calls).containsExactly("token", "ka00001");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{\"return_code\":0}",
+                "{\"return_code\":0,\"acnt_ord_cntr_prps_dtl\":null}",
+                "{\"return_code\":0,\"acnt_ord_cntr_prps_dtl\":{}}",
+                "{\"return_code\":0,\"acnt_ord_cntr_prps_dtl\":[{}]}"
+            })
+    void invalidSecondPageNeverReturnsPartialOrderHistory(String response) {
+        secondOrders = response;
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007", "kt00007");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "20261221,20261220",
+        "KRX,NXT",
+        "0000050,0000000",
+        "0000050,000000X",
+        "0000050,000050",
+        "A069500,A0695000",
+        "현금매수,무효",
+        "0000000005,0000000000",
+        "0000060000,-60000",
+        "0000060000,+0000060000",
+        "0000000002,1.5",
+        "0000000003,0000000004"
+    })
+    void invalidOrderTermsOrInconsistentFillCountsAreRejected(String field, String invalid) {
+        firstOrders = orderPage(BUY.replace(field, invalid));
+        next = null;
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
+    }
+
+    @Test
+    void rejectsOrderHistoryWithoutContinuationKey() {
+        next = "";
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007");
+    }
+
+    @Test
+    void stopsBeforeRequestingTheSameOrderPageTwice() {
+        loop = true;
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
+        assertThat(calls).containsExactly("token", "ka00001", "kt00007", "kt00007");
+    }
+
+    @Test
+    void rejectsHistoryResponseForDifferentApi() {
+        responseApiId = "kt00018";
+        next = null;
+        rejects(() -> client.orders(ORDER_DATE), INVALID_RESPONSE);
     }
 
     @Test
@@ -431,6 +604,28 @@ class KiwoomAccountClientTests {
                     case "ka00001" -> "{\"return_code\":0,\"acctNo\":\"" + actual + "\"}";
                     case "kt00001" -> "{\"return_code\":0,\"entr\":\"" + cash + "\"}";
                     case "kt00004" -> "{\"return_code\":0,\"aset_evlt_amt\":\"0001244000\"}";
+                    case "kt00007" -> {
+                        assertThat(body)
+                                .contains(
+                                        "\"ord_dt\":\"20261221\"",
+                                        "\"qry_tp\":\"1\"",
+                                        "\"stk_bond_tp\":\"1\"",
+                                        "\"sell_tp\":\"0\"",
+                                        "\"stk_cd\":\"\"",
+                                        "\"fr_ord_no\":\"\"",
+                                        "\"dmst_stex_tp\":\"KRX\"");
+                        String continuation = headers.getFirst("cont-yn");
+                        assertThat(continuation).isIn("N", "Y");
+                        boolean subsequent = "Y".equals(continuation);
+                        if (subsequent) assertThat(headers.getFirst("next-key")).isEqualTo(next);
+                        boolean more = next != null && (!subsequent || loop);
+                        exchange.getResponseHeaders().add("api-id", responseApiId == null ? id : responseApiId);
+                        exchange.getResponseHeaders().add("cont-yn", more ? "Y" : "N");
+                        if (more) exchange.getResponseHeaders().add("next-key", next);
+                        historyHeaders.accept(exchange.getResponseHeaders());
+                        if (subsequent) status = secondPageStatus;
+                        yield subsequent ? secondOrders : firstOrders;
+                    }
                     case "kt00018" -> {
                         assertThat(body).contains("qry_tp", "dmst_stex_tp", "KRX");
                         boolean subsequent = "Y".equals(headers.getFirst("cont-yn"));

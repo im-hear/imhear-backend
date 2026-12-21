@@ -6,6 +6,8 @@ import com.imhear.backend.domain.account.repository.AccountReader;
 import com.imhear.backend.global.error.BusinessException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 
 public class AccountService {
@@ -44,6 +46,18 @@ public class AccountService {
         var account = authorized(memberId, accountId);
         var holdings = account.reader().holdings();
         return new AccountHoldings(account.summary(), clock.instant(), holdings);
+    }
+
+    public PaperOrderHistory orders(String memberId, String accountId) {
+        var account = authorized(memberId, accountId);
+        var seoul = ZoneId.of("Asia/Seoul");
+        var today = LocalDate.ofInstant(clock.instant(), seoul);
+        var rows = account.reader().orders(today);
+        // 당일 전용 조회가 자정을 넘기면 서로 다른 거래일의 페이지를 섞지 않는다.
+        if (!today.equals(LocalDate.ofInstant(clock.instant(), seoul))) {
+            throw new BusinessException(AccountError.PROVIDER_UNAVAILABLE);
+        }
+        return new PaperOrderHistory(account.accountId(), today, rows);
     }
 
     public void requireOwner(String memberId, String accountId) {

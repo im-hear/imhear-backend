@@ -4,6 +4,7 @@ import static com.imhear.backend.domain.account.exception.AccountError.*;
 
 import com.imhear.backend.domain.account.dto.Balance;
 import com.imhear.backend.domain.account.dto.Holding;
+import com.imhear.backend.domain.account.dto.PaperOrderRow;
 import com.imhear.backend.domain.account.dto.PaperReceipt;
 import com.imhear.backend.domain.account.dto.TradingLimits;
 import com.imhear.backend.global.error.BusinessException;
@@ -19,6 +20,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
@@ -77,7 +79,39 @@ public final class KiwoomAccountClient implements AccountReader {
 
     @Override
     public List<Holding> holdings() {
-        return verified(this::pages);
+        return verified(this::holdingPages);
+    }
+
+    @Override
+    public List<PaperOrderRow> orders(LocalDate date) {
+        String day = date.format(DateTimeFormatter.BASIC_ISO_DATE);
+        var query = Map.of(
+                "ord_dt",
+                day,
+                "qry_tp",
+                "1",
+                "stk_bond_tp",
+                "1",
+                "sell_tp",
+                "0",
+                "stk_cd",
+                "",
+                "fr_ord_no",
+                "",
+                "dmst_stex_tp",
+                "KRX");
+        // 한 주문의 분할 체결은 체결량과 잔량이 달라도 원래 주문 조건은 같아야 한다.
+        var firstByNumber = new HashMap<String, PaperOrderRow>();
+        return verified(() -> pages("kt00007", query, "acnt_ord_cntr_prps_dtl", row -> {
+            var order = orderRow(row, day);
+            var first = firstByNumber.putIfAbsent(order.orderNumber(), order);
+            if (first != null
+                    && (!first.symbol().equals(order.symbol())
+                            || !first.side().equals(order.side())
+                            || first.quantity() != order.quantity()
+                            || first.price() != order.price())) throw invalid();
+            return order;
+        }));
     }
 
     @Override
@@ -169,7 +203,7 @@ public final class KiwoomAccountClient implements AccountReader {
     }
 
     private TradingLimits sellLimits(String symbol, BigInteger reference) {
-        var quantity = pages().stream()
+        var quantity = holdingPages().stream()
                 .filter(row -> row.symbol().equals(symbol))
                 .map(row -> new BigInteger(row.orderableQuantity()))
                 .findFirst()
@@ -222,29 +256,71 @@ public final class KiwoomAccountClient implements AccountReader {
         }
     }
 
-    private List<Holding> pages() {
-        var result = new ArrayList<Holding>();
+    private List<Holding> holdingPages() {
         var symbols = new HashSet<String>();
+        return pages("kt00018", KRX, "acnt_evlt_remn_indv_tot", row -> {
+            var holding = holding(row);
+            if (!symbols.add(holding.symbol())) throw invalid();
+            return holding;
+        });
+    }
+
+    private <T> List<T> pages(String id, Map<String, String> query, String field, Function<JsonNode, T> parse) {
+        var result = new ArrayList<T>();
         var cursors = new HashSet<String>();
         String cursor = "";
         for (int page = 0; page < 20; page++) {
-            var response = read("kt00018", KRX, cursor);
-            var rows = response.data().path("acnt_evlt_remn_indv_tot");
+            var response = read(id, query, cursor);
+            var headers = response.headers();
+            if ("kt00007".equals(id) && !headers.allValues("api-id").equals(List.of(id))) throw invalid();
+            var rows = response.data().path(field);
             if (!rows.isArray() || rows.size() > 1000 || result.size() + rows.size() > 10000) {
                 throw invalid();
             }
-            for (var row : rows) {
-                var holding = holding(row);
-                if (!symbols.add(holding.symbol())) throw invalid();
-                result.add(holding);
-            }
-            var continuation = response.headers().firstValue("cont-yn").orElse("N");
-            if ("N".equals(continuation)) return List.copyOf(result);
-            cursor = response.headers().firstValue("next-key").orElse("");
-            if (!"Y".equals(continuation) || !cursor.matches("[ -~]{1,50}") || cursor.isBlank() || !cursors.add(cursor))
-                throw invalid();
+            for (var row : rows) result.add(parse.apply(row));
+            cursor = nextCursor(headers);
+            if (cursor.isEmpty()) return List.copyOf(result);
+            if (!cursors.add(cursor)) throw invalid();
         }
         throw invalid();
+    }
+
+    private static String nextCursor(HttpHeaders headers) {
+        var flags = headers.allValues("cont-yn");
+        var keys = headers.allValues("next-key");
+        if (flags.isEmpty() && keys.isEmpty()) return "";
+        if (flags.size() != 1 || keys.size() > 1) throw invalid();
+        var key = keys.isEmpty() ? "" : keys.getFirst();
+        if ("N".equals(flags.getFirst()) && key.isEmpty()) return "";
+        if (!"Y".equals(flags.getFirst()) || !key.matches("[ -~]{1,50}") || key.isBlank()) throw invalid();
+        return key;
+    }
+
+    private static PaperOrderRow orderRow(JsonNode row, String day) {
+        if (row.has("ord_dt") && !day.equals(required(row, "ord_dt"))) throw invalid();
+        if (row.has("dmst_stex_tp") && !"KRX".equals(required(row, "dmst_stex_tp"))) throw invalid();
+        var number = required(row, "ord_no");
+        var symbol = required(row, "stk_cd");
+        if (!number.matches("[0-9]{7}") || number.equals("0000000") || !symbol.matches("A?[0-9]{6}")) throw invalid();
+        var side =
+                switch (required(row, "io_tp_nm")) {
+                    case "현금매수", "매수" -> "BUY";
+                    case "현금매도", "매도" -> "SELL";
+                    default -> throw invalid();
+                };
+        long quantity = orderValue(row, "ord_qty");
+        long price = orderValue(row, "ord_uv");
+        long filled = orderValue(row, "cntr_qty");
+        long remaining = orderValue(row, "ord_remnq");
+        if (quantity == 0 || filled + remaining > quantity) throw invalid();
+        return new PaperOrderRow(
+                number, symbol.substring(symbol.length() - 6), side, quantity, price, filled, remaining);
+    }
+
+    private static long orderValue(JsonNode row, String field) {
+        String value = required(row, field);
+        if (value.length() > 10 || !value.matches("[+]?[0-9]+")) throw invalid();
+        return Long.parseLong(value);
     }
 
     private static Holding holding(JsonNode row) {
