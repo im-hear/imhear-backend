@@ -1,7 +1,12 @@
 # imhear-backend
 
+## 키움 모의계좌 조회
+
+회원 로그인과 패스키 등록을 마친 뒤 [회원별 모의계좌 연결 및 조회](docs/kiwoom-accounts.md)에 따라
+서버 전용 연결 파일을 지정합니다. 기본값은 비활성입니다. 계좌 목록·예수금·자산평가금액·보유 종목 조회와 [주문 한도 확인·초안 생성](docs/order-drafts.md)을 지원합니다. 주문은 전송하지 않습니다.
+
 Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 백엔드입니다.
-파이프라인의 현재가·분봉과 PostgreSQL 종목 뉴스·공시 조회 API, Swagger UI와 Actuator health를 제공합니다.
+파이프라인의 현재가·분봉·[일봉·주봉·월봉](docs/period-charts.md)과 PostgreSQL 종목 뉴스·공시 조회 API, Swagger UI와 Actuator health를 제공합니다.
 기본 실행은 저장소 연결을 끈 상태이며 시세 API가 503을 반환합니다. [시세 API·실행 계약](docs/market-api.md)을 확인하세요.
 
 ## 준비
@@ -55,7 +60,8 @@ Swagger의 `Try it out` → `Execute`로 요청할 수 있습니다. 기본 실�
 
 ## 회원 인증
 
-이 브랜치는 이메일 확인 + 비밀번호로 가입·로그인하고 패스키는 가입 후 선택 등록한다.
+이메일 확인과 비밀번호로 가입한 뒤 패스키를 선택 등록한다.
+로그인 화면에서는 패스키를 먼저 안내하고, 등록하지 않았거나 기기를 사용할 수 없으면 이메일과 비밀번호로 로그인한다.
 비밀번호 재설정과 패스키 분실 복구를 구분하고 계좌·주문 경로는 추가 보호한다. [API·보안·로컬 실행](docs/passkey-auth.md)을 따른다.
 프런트 접속은 RP ID가 일치하는 http://localhost:5173을 사용한다.
 Swagger만으로 OS 패스키 생성/인증을 대신할 수는 없다.
@@ -144,3 +150,10 @@ Release PR 병합과 직접 push 모두 대상이다. PR 검사, `develop` push,
 게시 작업에서만 `GITHUB_TOKEN`에 `packages: write`를 부여한다.
 릴리스 후 Actions에서 `publish` 성공을 확인하고 GitHub Packages에서 SHA와 `latest`가
 같은 이미지 digest를 가리키는지 확인한다. EC2에서의 이미지 다운로드와 서버 재시작은 별도 단계다.
+
+## EC2 백엔드 자동 배포
+
+`main` push의 전체 검증과 이미지 게시가 성공하면 `ci.yml`이 같은 커밋의
+[`cd.yml`](.github/workflows/cd.yml)을 호출한다. 기본값은 비활성이다.
+[초기 설정과 복구 절차](deploy/README.md)를 완료한 뒤 저장소 변수
+`BACKEND_CD_ENABLED=true`로 활성화한다. PR, develop, 수동 CI 실행은 배포하지 않는다.

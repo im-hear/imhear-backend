@@ -1,0 +1,50 @@
+package com.imhear.backend.domain.order.config;
+
+import com.imhear.backend.domain.account.service.AccountService;
+import com.imhear.backend.domain.order.exception.OrderError;
+import com.imhear.backend.domain.order.repository.DraftStore;
+import com.imhear.backend.domain.order.service.OrderService;
+import com.imhear.backend.global.error.ApiProblemCatalog;
+import com.imhear.backend.global.error.ApiProblemType;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+
+@Configuration(proxyBeanMethods = false)
+class OrderConfiguration {
+    @Bean
+    OrderService orderService(
+            AccountService accounts,
+            Optional<DraftStore> store,
+            Clock clock,
+            @Value("${order.draft-ttl:PT5M}") Duration ttl) {
+        return new OrderService(accounts, store, clock, ttl);
+    }
+
+    @Bean
+    ApiProblemCatalog orderDraftProblems() {
+        return ApiProblemCatalog.of(
+                new Problem(OrderError.INVALID_INPUT, HttpStatus.BAD_REQUEST, "종목, 주문 조건, 수량과 요청 키를 확인해 주세요."),
+                new Problem(OrderError.DRAFT_NOT_FOUND, HttpStatus.NOT_FOUND, "주문 초안을 찾을 수 없어요."),
+                new Problem(OrderError.IDEMPOTENCY_CONFLICT, HttpStatus.CONFLICT, "이미 다른 주문 조건에 사용된 요청 키예요."),
+                new Problem(OrderError.DRAFT_EXPIRED, HttpStatus.GONE, "검토 시간이 지났어요. 주문 조건을 다시 확인해 주세요."),
+                new Problem(OrderError.CAPACITY_EXCEEDED, HttpStatus.UNPROCESSABLE_CONTENT, "주문 가능 금액 또는 수량을 초과했어요."),
+                new Problem(OrderError.STORE_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE, "주문 초안 저장소를 사용할 수 없어요."));
+    }
+
+    private record Problem(OrderError error, HttpStatus status, String detail) implements ApiProblemType {
+        @Override
+        public String code() {
+            return error.code();
+        }
+
+        @Override
+        public boolean retryable() {
+            return false;
+        }
+    }
+}

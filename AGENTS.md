@@ -25,6 +25,8 @@
 - 기존 코드 전환은 구조 기준의 단계적 적용 절차를 따른다. 요청된 담당 범위를 확인하고 패키지 이동과 동작 변경을 나누어 기존 API·오류·이벤트·SSE 계약을 검증한다.
 - 완료 보고/PR에 적용한 계층·의존 방향과 회귀/성능 결과를 남긴다. 도구가 자동 강제하는 범위와 아직 수동 검토하는 기준을 구분한다.
 
+시세 코드는 `domain/market`에 둔다. [시세 검증 절차](docs/market-api.md#시세-코드와-검증)에 따라 `MarketLayerArchitectureTests`와 기존 조회·SSE 오류 계약을 확인한다.
+
 뉴스·공시 코드를 변경할 때는 [문서 도메인 계층](docs/engineering/documents-domain-layers.md)의 Controller → Service → Repository 경계를 유지하고 DocumentLayerArchitectureTests를 실행한다.
 
 ## HTTP·DB 오류를 변경할 때

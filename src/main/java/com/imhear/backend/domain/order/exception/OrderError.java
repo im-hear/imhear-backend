@@ -1,0 +1,17 @@
+package com.imhear.backend.domain.order.exception;
+
+import com.imhear.backend.global.error.BusinessErrorCode;
+
+public enum OrderError implements BusinessErrorCode {
+    INVALID_INPUT,
+    DRAFT_NOT_FOUND,
+    IDEMPOTENCY_CONFLICT,
+    DRAFT_EXPIRED,
+    CAPACITY_EXCEEDED,
+    STORE_UNAVAILABLE;
+
+    @Override
+    public String code() {
+        return "ORDER_" + name();
+    }
+}

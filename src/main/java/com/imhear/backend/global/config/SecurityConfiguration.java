@@ -56,7 +56,7 @@ public class SecurityConfiguration {
         cors.setAllowedOrigins(origins);
         cors.setAllowCredentials(true);
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        cors.setAllowedHeaders(List.of("Content-Type", "X-CSRF-TOKEN", "Authorization"));
+        cors.setAllowedHeaders(List.of("Content-Type", "X-CSRF-TOKEN", "Authorization", "Idempotency-Key"));
         cors.setExposedHeaders(List.of("X-Trace-Id", "Retry-After", "WWW-Authenticate"));
         var source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", cors);
@@ -88,7 +88,16 @@ public class SecurityConfiguration {
                 .sessionManagement(config -> config.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(
                         config -> config.securityContextRepository(new RequestAttributeSecurityContextRepository()))
-                .csrf(config -> config.csrfTokenRepository(csrf))
+                .csrf(config -> config.csrfTokenRepository(csrf)
+                        // Resource Server 기본 Bearer 예외를 제거해 쓰기 요청에는 항상 CSRF를 검증한다.
+                        .withObjectPostProcessor(
+                                new org.springframework.security.config.ObjectPostProcessor<CsrfFilter>() {
+                                    @Override
+                                    public <O extends CsrfFilter> O postProcess(O filter) {
+                                        filter.setRequireCsrfProtectionMatcher(CsrfFilter.DEFAULT_CSRF_MATCHER);
+                                        return filter;
+                                    }
+                                }))
                 .requestCache(config -> config.requestCache(new NullRequestCache()))
                 .formLogin(config -> config.disable())
                 .httpBasic(config -> config.disable())
@@ -117,6 +126,7 @@ public class SecurityConfiguration {
                                         HttpMethod.GET,
                                         "/api/v1/quotes/**",
                                         "/api/v1/bars/**",
+                                        "/api/v1/charts/*",
                                         "/api/v1/news",
                                         "/api/v1/disclosures",
                                         "/api/v1/companies",

@@ -407,7 +407,7 @@ class MemberIntegrationTests {
     @Test
     void memberIdentityCanExistWithoutAnEmailPasswordCredential() {
         String email = email();
-        var member = new Member(UUID.randomUUID().toString(), email, "소셜 기반", false, java.time.Instant.now());
+        var member = new Member(UUID.randomUUID().toString(), email, "테스트 회원", false, java.time.Instant.now());
         var saved = members.saveAndFlush(member);
         assertThat(credentials.findById(saved.id())).isEmpty();
         assertThat(credentials.findCredentialByEmail(email)).isEmpty();

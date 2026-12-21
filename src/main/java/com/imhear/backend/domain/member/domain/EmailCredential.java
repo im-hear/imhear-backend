@@ -2,7 +2,7 @@ package com.imhear.backend.domain.member.domain;
 
 import jakarta.persistence.*;
 
-/** 이메일 비밀번호 자격은 선택적이다. 소셜 회원에게 가짜 비밀번호를 만들지 않는다. */
+/** 회원과 비밀번호 자격을 분리해 저장한다. 패스키는 별도의 자격으로 관리한다. */
 @Entity
 @Table(name = "email_credentials")
 public class EmailCredential {
