@@ -54,14 +54,18 @@ com.imhear.backend/
 
 ### 기존 코드의 이동 기준
 
+#48에서 시세 조회와 기간 차트를 `domain/market`에 통합했다. `events`와 `stream`은 그 아래에 독립된 기능 묶음으로 유지한다.
+`MarketLayerArchitectureTests`는 이전 루트 재생성, 조회 Controller·Service의 직접 저장소 I/O 의존, Repository의 상위 계층 참조, 업무 모델의 HTTP 의존 등을 검사한다.
+이벤트·스트림 내부의 책임 분리와 설정의 업무 로직 포함 여부는 코드 리뷰에서 확인한다.
+
 | 기존 파일/역할 | 목표 위치 |
 | --- | --- |
 | `market/MarketController`·`MarketService` | 각각 `domain/market/controller`·`service` |
 | `market/PipelineStore`·`RedisMysqlPipelineStore` | `domain/market/repository` |
 | `market/MarketData`의 요청·응답/조회 구조 | `domain/market/dto`. 업무 값 객체가 섞였으면 해당 부분을 domain으로 분리 |
 | `market/MarketErrors`·API 오류 카탈로그 | `domain/market/controller`. 기존 응답의 호환성 전환은 별도로 검증 |
-| `market/MarketFailure` | `domain/market/exception`. HTTP 매핑은 소비자 호환성 전환 때 API 카탈로그로 분리 |
-| `MarketConfiguration`·`MarketSettings` | 도메인 전용이므로 `domain/market/config` |
+| `market/MarketFailure` | `domain/market/exception`. 기존 조회 HTTP 상태 매핑은 `controller/MarketErrors`에서 담당. API 카탈로그 전환은 별도 작업 |
+| `MarketConfiguration`·`MarketSettings`·`PipelineConnections`·`MarketCachePolicy` | 도메인 전용이므로 `domain/market/config` |
 | `MarketOpenApiConfiguration`의 공통 OpenAPI 설정 | `global/config` |
 | 기존 `market/events`·`stream` | 우선 `domain/market` 하위에서 기능 묶음을 유지. 내부 책임 분리는 후속 단계 |
 | 뉴스·공시의 Controller/Service/저장소/DTO | 해당 기능 작업에서 `domain/documents` 하위 같은 역할로 배치 |

@@ -2,11 +2,11 @@ package com.imhear.backend.domain.market.service;
 
 import static com.imhear.backend.domain.market.exception.ChartError.CHART_SOURCE_DISABLED;
 
+import com.imhear.backend.domain.market.config.MarketSettings;
 import com.imhear.backend.domain.market.domain.*;
 import com.imhear.backend.domain.market.dto.ChartResponse;
 import com.imhear.backend.domain.market.repository.DailyBarRepository;
 import com.imhear.backend.global.error.BusinessException;
-import com.imhear.backend.market.MarketSettings;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Optional;
