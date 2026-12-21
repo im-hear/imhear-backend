@@ -1,6 +1,5 @@
 package com.imhear.backend.market;
 
-import com.imhear.backend.domain.market.repository.DailyBarRepository;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lettuce.core.ClientOptions;
@@ -127,8 +126,8 @@ final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseable {
                 Timestamp.from(end));
     }
 
-    DailyBarRepository dailyBarRepository() {
-        return new DailyBarRepository(jdbc);
+    JdbcTemplate readOnlyJdbc() {
+        return jdbc;
     }
 
     @Override

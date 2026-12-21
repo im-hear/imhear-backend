@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Configuration;
 class PipelineConnections {
     @Bean
     DailyBarRepository dailyBarRepository(RedisMysqlPipelineStore store) {
-        return store.dailyBarRepository();
+        return new DailyBarRepository(store.readOnlyJdbc());
     }
 
     @Bean
