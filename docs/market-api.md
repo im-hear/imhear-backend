@@ -5,6 +5,46 @@ DATA의 `processing_latest` / `processing_bars` / `processing_reference` 및 Red
 
 기간 차트는 [일봉·주봉·월봉 계약](period-charts.md)을 따른다. 분봉과 조회 시간 경계가 다르다.
 
+## 시세 코드와 검증
+
+현재가·분봉·기간 차트는 [domain/market](../src/main/java/com/imhear/backend/domain/market)에서 관리한다.
+조회는 `controller → service → repository` 순서로 처리한다. `config/PipelineConnections`가 시세와 일봉 조회에 같은 읽기 전용 연결을 제공한다.
+Kafka 소비는 `events`, 현재가 SSE는 `stream`에서 처리한다. 설정 키와 HTTP 경로는 패키지 이동 전과 같다.
+
+JDK 21에서 저장소 루트 기준으로 구조와 기존 오류 응답을 확인한다.
+
+```sh
+./mvnw -B -ntp -Dtest=MarketLayerArchitectureTests,ErrorHandlingArchitectureTests,MarketErrorDefinitionTests,MarketQuoteContractTests test
+```
+
+전체 시세 통합 검증에는 비어 있는 로컬 테스트 환경을 사용한다. 아래 명령은 인접한 DATA 저장소와 해당 Python 가상환경이 있는 경우에 적용한다.
+MySQL 13306, Redis 16379, Kafka 19092 포트를 사용하며 외부 증권사에 접속하지 않는다.
+
+```sh
+docker compose -p imhear-market-test -f ../DATA/compose.pipeline.yaml up -d --wait mysql redis kafka
+PYTHONPATH=../DATA/src ../DATA/.venv/bin/python tools/seed-kiwoom-api-check.py
+PIPELINE_INTEGRATION=true ./mvnw -B -ntp -Dmarket.benchmark=true clean verify
+docker compose -p imhear-market-test -f ../DATA/compose.pipeline.yaml down
+```
+
+### #48 패키지 통합 검증
+
+JDK 21에서 위 통합 검증으로 Market 테스트 127건이 모두 통과했다. 실제 MySQL을 연결한 MockMvc 스냅샷 조회는 30회 예열 후 200회 측정했고 p95는 3.573 ms였다.
+
+아래 명령을 원본 → 변경본 → 변경본 → 원본 순으로 실행했다. 표는 버전별 2회 실행에서 얻은 총 6개 회차별 p95의 중앙값과 범위다. 외부 I/O와 HTTP 전송 시간은 제외했다.
+
+```sh
+./mvnw -B -ntp -Dmarket.benchmark=true -Dtest=MarketPerformanceTests,QuoteStreamPerformanceTests test
+```
+
+| 회차별 측정 대상 | 967912b (ms) | 47e57ef (ms) |
+| --- | --- | --- |
+| 현재가 10,000회 | 0.009 (0.005–0.026) | 0.008 (0.006–0.021) |
+| 1분봉 1,440개 집계 100회 | 15.32 (8.76–18.50) | 16.65 (9.45–46.69) |
+| SSE 구독자 100명 대상 발행 1,000회 | 0.015 (0.012–0.023) | 0.0145 (0.013–0.018) |
+
+분봉 집계는 변경본 첫 실행에서 p95가 최대 46.69 ms까지 늘었다. 두 번째 실행의 최댓값은 16.68 ms였다. 편차가 커서 이 측정만으로 성능 변화의 원인을 판단하기 어렵다.
+
 ## HTTP 계약
 
 로컬 Swagger UI는 `http://127.0.0.1:8080/swagger-ui/index.html`, OpenAPI는 `/v3/api-docs`다.
