@@ -41,6 +41,14 @@ class OrderConfiguration {
                         HttpStatus.SERVICE_UNAVAILABLE,
                         "주문 결과를 확인할 수 없어요. 새 주문을 만들지 말고 기존 주문 상태를 조회해 주세요."),
                 new Problem(OrderError.ACCOUNT_BUSY, HttpStatus.CONFLICT, "계좌에 처리 중이거나 결과를 확인해야 하는 주문이 있어요."),
+                new Problem(
+                        OrderError.PREFLIGHT_UNAVAILABLE,
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "증권사 사전 확인에 실패해 주문을 전송하지 않았어요. 실행 기록을 확인해 주세요."),
+                new Problem(
+                        OrderError.DRAFT_STORAGE_INCONSISTENT,
+                        HttpStatus.INTERNAL_SERVER_ERROR,
+                        "저장한 주문 초안을 확인할 수 없어요."),
                 new Problem(OrderError.STORE_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE, "주문 초안 저장소를 사용할 수 없어요."));
     }
 

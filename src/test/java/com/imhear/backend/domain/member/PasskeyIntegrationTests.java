@@ -15,8 +15,11 @@ import java.net.http.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -119,15 +122,99 @@ class PasskeyIntegrationTests {
                 .thenReturn(new PaperReceipt("ACCEPTED", "0000123"));
         String base = paperDraft(account);
         var proof = paperProof(base, device, member, 1);
-        var accepted = post(base + "/execute", proof);
+        String key = UUID.randomUUID().toString();
+        assertThat(post(base + "/execute", proof).statusCode()).isEqualTo(400);
+        assertThat(post(base + "/execute", proof, "invalid").statusCode()).isEqualTo(400);
+        var accepted = post(base + "/execute", proof, key);
         assertThat(accepted.statusCode()).isEqualTo(200);
         assertThat(body(accepted).path("status").asText()).isEqualTo("ACCEPTED");
-        assertThat(body(post(base + "/execute", proof))).isEqualTo(body(accepted));
+        assertThat(body(post(base + "/execute", proof, key))).isEqualTo(body(accepted));
         assertThat(body(get(base + "/execution", access))).isEqualTo(body(accepted));
+        String another = paperDraft(account);
+        var conflict = post(another + "/execute", paperProof(another, device, member, 2), key);
+        assertThat(conflict.statusCode()).isEqualTo(409);
+        assertThat(body(conflict).path("code").asText()).isEqualTo("ORDER_IDEMPOTENCY_CONFLICT");
+        assertThat(get(another + "/execution", access).statusCode()).isEqualTo(404);
         assertThat(get("/api/v1/accounts/" + account + "/pending-execution", access)
                         .statusCode())
                 .isEqualTo(204);
         verify(accounts).submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any());
+    }
+
+    @Test
+    void hundredConcurrentExecutionsWithSameKeyDispatchOnce() throws Exception {
+        concurrentExecutions(false);
+    }
+
+    @Test
+    void hundredConcurrentExecutionsWithDistinctKeysForOneDraftDispatchOnce() throws Exception {
+        concurrentExecutions(true);
+    }
+
+    private void concurrentExecutions(boolean distinctKeys) throws Exception {
+        var device = new PasskeyDevice();
+        String member = signup(email(), device).at("/authentication/member/id").asText();
+        var options = body(post("/api/v1/auth/passkeys/login/options", Map.of()));
+        var signed = post(
+                "/api/v1/auth/passkeys/login",
+                finish(
+                        options,
+                        device.assertion(options.at("/publicKey/challenge").asText(), ORIGIN, member, 1, true)));
+        assertThat(signed.statusCode()).isEqualTo(200);
+        access = body(signed).path("accessToken").asText();
+        String account = UUID.randomUUID().toString();
+        when(accounts.tradingLimits(member, account, "005930", true, "70000"))
+                .thenReturn(new TradingLimits("70000", "700000", "10"));
+        var dispatches = new AtomicInteger();
+        when(accounts.submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any()))
+                .thenAnswer(call -> {
+                    dispatches.incrementAndGet();
+                    return new PaperReceipt("ACCEPTED", "0000123");
+                });
+        String base = paperDraft(account);
+        var proof = paperProof(base, device, member, 2);
+        String csrf = body(get("/api/v1/auth/csrf", null)).path("token").asText();
+        String sharedKey = UUID.randomUUID().toString();
+        int count = 100;
+        var start = new CyclicBarrier(count);
+        var responses = new ArrayList<HttpResponse<String>>(count);
+        var statuses = new TreeMap<Integer, Integer>();
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var requests = new ArrayList<Future<HttpResponse<String>>>(count);
+            for (int i = 0; i < count; i++) {
+                String key = distinctKeys ? UUID.randomUUID().toString() : sharedKey;
+                var request = postRequest(base + "/execute", proof, key, csrf);
+                requests.add(workers.submit(() -> {
+                    start.await(15, TimeUnit.SECONDS);
+                    return client.send(request, HttpResponse.BodyHandlers.ofString());
+                }));
+            }
+            for (var pending : requests) {
+                var response = pending.get(50, TimeUnit.SECONDS);
+                responses.add(response);
+                statuses.merge(response.statusCode(), 1, Integer::sum);
+            }
+        }
+        System.out.printf(
+                "paper order concurrent requests=%d keys=%d http=%s dispatches=%d%n",
+                count, distinctKeys ? count : 1, statuses, dispatches.get());
+        assertThat(statuses.keySet()).contains(200).isSubsetOf(200, 202);
+        verify(accounts).submitPaper(any(), any(), any(), anyBoolean(), any(), any(), any());
+        var result = get(base + "/execution", access);
+        assertThat(result.statusCode()).isEqualTo(200);
+        var stored = body(result);
+        assertThat(stored.path("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(stored.path("orderNumber").asText()).isEqualTo("0000123");
+        assertThat(stored.path("draftId").asText()).isEqualTo(base.substring(base.lastIndexOf('/') + 1));
+        for (var response : responses) {
+            var record = body(response);
+            if (response.statusCode() == 200) {
+                assertThat(record).isEqualTo(stored);
+            } else {
+                assertThat(record.path("draftId")).isEqualTo(stored.path("draftId"));
+                assertThat(record.path("status").asText()).isEqualTo("SUBMITTING");
+            }
+        }
     }
 
     @Test
@@ -147,11 +234,12 @@ class PasskeyIntegrationTests {
                 });
         String base = paperDraft(account);
         var proof = paperProof(base, device, member, 1);
+        String key = UUID.randomUUID().toString();
         try (var worker = Executors.newSingleThreadExecutor()) {
-            var original = worker.submit(() -> post(base + "/execute", proof));
+            var original = worker.submit(() -> post(base + "/execute", proof, key));
             try {
                 assertThat(dispatched.await(5, TimeUnit.SECONDS)).isTrue();
-                var pending = post(base + "/execute", proof);
+                var pending = post(base + "/execute", proof, key);
                 assertThat(pending.statusCode()).isEqualTo(202);
                 assertThat(body(pending).path("status").asText()).isEqualTo("SUBMITTING");
                 assertThat(body(get(base + "/execution", access))).isEqualTo(body(pending));
@@ -164,7 +252,7 @@ class PasskeyIntegrationTests {
             assertThat(accepted.statusCode()).isEqualTo(200);
             assertThat(body(accepted).path("status").asText()).isEqualTo("ACCEPTED");
             assertThat(body(accepted).path("orderNumber").asText()).isEqualTo("0000123");
-            assertThat(body(post(base + "/execute", proof))).isEqualTo(body(accepted));
+            assertThat(body(post(base + "/execute", proof, key))).isEqualTo(body(accepted));
             assertThat(body(get(base + "/execution", access))).isEqualTo(body(accepted));
             assertThat(get("/api/v1/accounts/" + account + "/pending-execution", access)
                             .statusCode())
@@ -184,15 +272,19 @@ class PasskeyIntegrationTests {
                 .thenThrow(new java.io.UncheckedIOException(new SocketTimeoutException()));
         String base = paperDraft(account);
         var proof = paperProof(base, device, member, 1);
-        var uncertain = post(base + "/execute", proof);
+        String key = UUID.randomUUID().toString();
+        var uncertain = post(base + "/execute", proof, key);
         assertThat(uncertain.statusCode()).isEqualTo(202);
         assertThat(body(uncertain).path("status").asText()).isEqualTo("UNKNOWN");
-        var retry = post(base + "/execute", proof);
+        var retry = post(base + "/execute", proof, key);
         assertThat(retry.statusCode()).isEqualTo(202);
         assertThat(body(retry)).isEqualTo(body(uncertain));
         String another = paperDraft(account);
         assertThat(another).isNotEqualTo(base);
-        var blocked = post(another + "/execute", paperProof(another, device, member, 2));
+        var blocked = post(
+                another + "/execute",
+                paperProof(another, device, member, 2),
+                UUID.randomUUID().toString());
         assertThat(blocked.statusCode()).isEqualTo(409);
         assertThat(body(blocked).path("code").asText()).isEqualTo("ORDER_ACCOUNT_BUSY");
         assertThat(get(another + "/execution", access).statusCode()).isEqualTo(404);
@@ -212,8 +304,9 @@ class PasskeyIntegrationTests {
                 .thenThrow(new BusinessException(reason));
         String base = paperDraft(account);
         var proof = paperProof(base, device, member, 1);
+        String key = UUID.randomUUID().toString();
         for (int i = 0; i < 2; i++) {
-            var failed = post(base + "/execute", proof);
+            var failed = post(base + "/execute", proof, key);
             assertThat(failed.statusCode()).isEqualTo(422);
             assertThat(body(failed).path("code").asText()).isEqualTo(reason.code());
         }
@@ -924,18 +1017,24 @@ class PasskeyIntegrationTests {
     }
 
     private HttpResponse<String> post(String path, Object value) throws Exception {
+        return post(
+                path, value, path.endsWith("/order-drafts") ? UUID.randomUUID().toString() : null);
+    }
+
+    private HttpResponse<String> post(String path, Object value, String key) throws Exception {
         String csrf = body(get("/api/v1/auth/csrf", null)).path("token").asText();
+        return client.send(postRequest(path, value, key, csrf), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest postRequest(String path, Object value, String key, String csrf) {
         var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .timeout(Duration.ofSeconds(10))
+                .timeout(Duration.ofSeconds(path.endsWith("/execute") ? 30 : 10))
                 .header("Content-Type", "application/json")
                 .header("X-CSRF-TOKEN", csrf);
         if (!path.startsWith("/api/v1/auth/") && access != null) builder.header("Authorization", "Bearer " + access);
-        if (path.endsWith("/order-drafts"))
-            builder.header("Idempotency-Key", UUID.randomUUID().toString());
-        return client.send(
-                builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(value)))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
+        if (key != null) builder.header("Idempotency-Key", key);
+        return builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(value)))
+                .build();
     }
 
     private JsonNode body(HttpResponse<String> response) {

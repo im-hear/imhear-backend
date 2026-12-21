@@ -7,8 +7,12 @@ import com.imhear.backend.domain.order.exception.OrderError;
 import com.imhear.backend.domain.order.service.PaperOrderService;
 import com.imhear.backend.global.error.BusinessException;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.http.*;
@@ -23,6 +27,8 @@ import tools.jackson.databind.JsonNode;
 @ApiResponse(responseCode = "404", description = "본인 계좌 또는 주문 기록 없음")
 public class PaperOrderController {
     private static final String DRAFT = "/order-drafts/{draftId}";
+    private static final String KEY_HEADER = "Idempotency-Key";
+    private static final String UUID_PATTERN = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
     private final PaperOrderService orders;
 
     public PaperOrderController(PaperOrderService orders) {
@@ -54,17 +60,31 @@ public class PaperOrderController {
     @PostMapping(value = DRAFT + "/execute", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(
             summary = "패스키 확인 후 키움 모의주문 제출",
+            parameters =
+                    @Parameter(
+                            name = KEY_HEADER,
+                            in = ParameterIn.HEADER,
+                            required = true,
+                            description = "주문 실행 요청별 UUID. 같은 요청의 재시도에는 같은 키를 사용합니다.",
+                            schema = @Schema(type = "string", format = "uuid", pattern = UUID_PATTERN)),
             description = "X-CSRF-TOKEN과 쿠키가 필요합니다. 같은 초안은 재전송하지 않습니다. ACCEPTED는 접수이며 체결은 별도입니다.")
     @ApiResponse(responseCode = "202", description = "처리 중 또는 결과 미확인. 실행 기록을 조회하세요.")
-    @ApiResponse(responseCode = "409", description = "계좌에 처리 중인 주문이 있습니다.")
+    @ApiResponse(responseCode = "400", description = "Idempotency-Key가 없거나 중복되었거나 요청 형식이 잘못되었습니다.")
+    @ApiResponse(responseCode = "409", description = "실행 키 충돌(ORDER_IDEMPOTENCY_CONFLICT) 또는 계좌에 처리 중인 주문이 있습니다.")
     @ApiResponse(responseCode = "410", description = "초안이 만료되었습니다.")
     public ResponseEntity<Execution> execute(
             @AuthenticationPrincipal MemberIdentity user,
             @PathVariable String accountId,
             @PathVariable String draftId,
+            HttpServletRequest request,
             @Valid @RequestBody Approval proof) {
-        if (!proof.credential().isObject()) throw new BusinessException(OrderError.INVALID_INPUT);
-        var result = orders.execute(user, accountId, draftId, proof.ceremonyId(), proof.credential());
+        var headers = request.getHeaders(KEY_HEADER);
+        if (!headers.hasMoreElements()) throw new BusinessException(OrderError.INVALID_INPUT);
+        String key = headers.nextElement();
+        if (headers.hasMoreElements()
+                || !key.matches(UUID_PATTERN)
+                || !proof.credential().isObject()) throw new BusinessException(OrderError.INVALID_INPUT);
+        var result = orders.execute(user, accountId, draftId, key, proof.ceremonyId(), proof.credential());
         var pending = "SUBMITTING".equals(result.status()) || "UNKNOWN".equals(result.status());
         return ResponseEntity.status(pending ? HttpStatus.ACCEPTED : HttpStatus.OK)
                 .cacheControl(CacheControl.noStore())

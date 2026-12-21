@@ -2,6 +2,8 @@ package com.imhear.backend.domain.order.repository;
 
 import com.imhear.backend.domain.order.domain.OrderDraftEntity;
 import com.imhear.backend.domain.order.dto.OrderDraft;
+import com.imhear.backend.domain.order.exception.OrderError;
+import com.imhear.backend.global.error.BusinessException;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -32,7 +34,8 @@ public interface JpaDraftStore extends Repository<OrderDraftEntity, String>, Dra
     @Transactional(transactionManager = "memberTransactionManager", isolation = Isolation.READ_COMMITTED)
     default OrderDraft saveOrGet(String memberId, String key, OrderDraft draft) {
         insertOnce(memberId, key, draft);
-        return findByKey(memberId, draft.accountId(), key).orElseThrow();
+        return findByKey(memberId, draft.accountId(), key)
+                .orElseThrow(() -> new BusinessException(OrderError.DRAFT_STORAGE_INCONSISTENT));
     }
 
     @Modifying

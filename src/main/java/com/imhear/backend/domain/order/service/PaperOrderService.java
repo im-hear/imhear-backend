@@ -7,6 +7,7 @@ import com.imhear.backend.domain.account.exception.AccountError;
 import com.imhear.backend.domain.account.service.AccountService;
 import com.imhear.backend.domain.member.domain.MemberIdentity;
 import com.imhear.backend.domain.member.dto.PasskeyResponses;
+import com.imhear.backend.domain.member.exception.MemberError;
 import com.imhear.backend.domain.member.service.OrderPasskeyService;
 import com.imhear.backend.domain.order.dto.Execution;
 import com.imhear.backend.domain.order.dto.OrderDraft;
@@ -15,12 +16,18 @@ import com.imhear.backend.global.error.BusinessException;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
 @Service
 public class PaperOrderService {
+    // 동일 JVM의 동시 재전송이 같은 일회 인증을 여러 번 소비하지 않게 한다.
+    // 다중 인스턴스에서 주문 전송 권한을 결정하는 기준은 MySQL 선점 커밋이다.
+    private final ReentrantLock[] approvalLocks =
+            Stream.generate(ReentrantLock::new).limit(256).toArray(ReentrantLock[]::new);
     private final OrderService drafts;
     private final AccountService accounts;
     private final Optional<OrderPasskeyService> passkeys;
@@ -66,23 +73,42 @@ public class PaperOrderService {
     }
 
     public Execution execute(
-            MemberIdentity user, String account, String draftId, String ceremonyId, JsonNode credential) {
+            MemberIdentity user,
+            String account,
+            String draftId,
+            String requestKey,
+            String ceremonyId,
+            JsonNode credential) {
         var member = user.memberId();
         var id = OrderService.uuid(draftId);
-        // 초안 자체가 멱등 키다. 재요청은 만료 이후에도 본인 실행 기록만 반환한다.
-        var previous = prior(user, account, id);
-        if (previous.isPresent()) return replay(previous.get());
-        var draft = drafts.get(member, account, id);
-        verifier(user).verify(member, user.sessionId(), action(draft), ceremonyId, credential);
-        var now = clock.instant();
-        if (!now.isBefore(draft.expiresAt())) throw new BusinessException(DRAFT_EXPIRED);
+        var key = OrderService.uuid(requestKey);
+        accounts.requireOwner(member, account);
         var storage = store();
-        if (!storage.claim(member, account, id, now)) {
-            return replay(storage.find(member, account, id).orElseThrow(() -> new BusinessException(ACCOUNT_BUSY)));
+        var lock = approvalLocks[Math.floorMod(id.hashCode(), approvalLocks.length)];
+        OrderDraft draft;
+        lock.lock();
+        try {
+            // 소유권 확인 뒤 기존 결과부터 조회한다. 만료된 초안이나 소비한 패스키도 재전송을 일으키지 않는다.
+            var previous = storage.replay(member, account, id, key);
+            if (previous.isPresent()) return replay(previous.get());
+            draft = drafts.get(member, account, id);
+            try {
+                verifier(user).verify(member, user.sessionId(), action(draft), ceremonyId, credential);
+            } catch (BusinessException error) {
+                // 다른 인스턴스에서 동일 서명의 검증과 선점을 먼저 마친 경우에만 그 결과를 사용한다.
+                if (!MemberError.PASSKEY_FLOW_EXPIRED.code().equals(error.code())) throw error;
+                return replay(storage.replay(member, account, id, key).orElseThrow(() -> error));
+            }
+            var now = clock.instant();
+            if (!now.isBefore(draft.expiresAt())) throw new BusinessException(DRAFT_EXPIRED);
+            if (!storage.claim(member, account, id, key, now)) {
+                return replay(storage.replay(member, account, id, key)
+                        .orElseThrow(() -> new BusinessException(ACCOUNT_BUSY)));
+            }
+        } finally {
+            lock.unlock();
         }
-
-        // 전송 전 선점이 커밋된다. 결과 저장 실패도 자동 재전송의 근거가 되지 않는다.
-
+        // 증권사 호출 중에는 JVM 잠금이나 DB 트랜잭션을 유지하지 않는다.
         var results = new ExecutionResults(storage, clock);
         PaperReceipt receipt;
         try {
@@ -98,7 +124,10 @@ public class PaperOrderService {
             // 어댑터의 전송 전 거절만 코드로 보관한다. 외부 메시지는 저장하지 않는다.
             if (Arrays.stream(AccountError.values())
                     .anyMatch(error -> error.code().equals(beforeDispatch.code()))) {
-                return replay(results.save(member, account, id, "REJECTED", null, beforeDispatch.code()));
+                var code = AccountError.PROVIDER_UNAVAILABLE.code().equals(beforeDispatch.code())
+                        ? PREFLIGHT_UNAVAILABLE.code()
+                        : beforeDispatch.code();
+                return replay(results.save(member, account, id, "REJECTED", null, code));
             }
             return results.save(member, account, id, "UNKNOWN", null, null);
         } catch (RuntimeException uncertain) {
@@ -111,6 +140,10 @@ public class PaperOrderService {
     // 결과 조회는 기록을 그대로 보여 주고, 제출 재시도는 최초의 업무 오류도 동일하게 반환한다.
     private static Execution replay(Execution row) {
         if (row.failureCode() == null) return row;
+        // V7에서 저장한 계좌 조회 오류도 실행에서는 자동 재시도를 허용하지 않는다.
+        if (PREFLIGHT_UNAVAILABLE.code().equals(row.failureCode())
+                || AccountError.PROVIDER_UNAVAILABLE.code().equals(row.failureCode()))
+            throw new BusinessException(PREFLIGHT_UNAVAILABLE);
         var reason = Arrays.stream(AccountError.values())
                 .filter(e -> e.code().equals(row.failureCode()))
                 .findFirst()

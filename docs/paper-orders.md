@@ -1,6 +1,6 @@
 # 패스키로 키움 모의주문 제출
 
-회원 DB에 Flyway V7까지 적용하고 [패스키](passkey-auth.md)와 [키움 모의계좌](kiwoom-accounts.md)를 설정한다.
+회원 DB에 Flyway V8까지 적용하고 [패스키](passkey-auth.md)와 [키움 모의계좌](kiwoom-accounts.md)를 설정한다.
 서버에서 ORDER_PAPER_ENABLED=true를 지정해야 새 승인을 시작하고 제출할 수 있다.
 기본값은 false이며 기존 실행 기록 조회는 가능하다. 연결 파일의 계좌 ID는 재사용하거나 다른 계좌로 변경하지 않는다.
 실거래 주소를 받지 않는다. [키움 REST API](https://openapi.kiwoom.com/m/guide/apiguide)의 국내 주식 매수 kt10000, 매도 kt10001을 모의 서버에서만 사용한다.
@@ -15,7 +15,7 @@
 계좌 POST 본문은 최대 16 KiB다.
 
 1. POST `/approval/options`를 빈 본문으로 호출한다. 응답의 ceremonyId와 publicKey를 받아 기존 패스키 로그인 방식으로 navigator.credentials.get을 호출한다. 사용자 확인이 필수다.
-2. POST `/execute`에 JSON 객체 `{"ceremonyId":"…","credential":{…}}`를 전송한다. credential은 직전 WebAuthn 인증 결과다. 주문 조건은 서버가 초안에서만 읽는다. 인증은 최대 60초이며 초안의 만료를 연장하지 않는다. 회원·세션·계좌·초안 ID·버전·주문 조건·생성 및 만료 시각이 모두 일치해야 한다.
+2. POST `/execute`에 `Idempotency-Key` 헤더 한 개와 JSON 객체 `{"ceremonyId":"…","credential":{…}}`를 전송한다. credential은 직전 WebAuthn 인증 결과다. 주문 조건은 서버가 초안에서만 읽는다. 인증은 최대 60초이며 초안의 만료를 연장하지 않는다. 회원·세션·계좌·초안 ID·버전·주문 조건·생성 및 만료 시각이 모두 일치해야 한다.
 3. GET `/execution`으로 서버에 저장된 최신 제출 기록을 확인한다. 초안 만료 뒤에도 가능하다. 연결이 끊기면 이 조회를 먼저 사용한다. 조회 404는 아직 저장된 기록이 없다는 의미로, 진행 중인 요청의 실패를 보장하지 않는다.
 
 응답은 draftId, status, orderNumber(접수 시 문자열), updatedAt(UTC)을 포함한다.
@@ -29,9 +29,41 @@
 | SUBMITTING | 202 | DB 선점 완료. 전송 중이거나 완료 기록을 저장하지 못했다. |
 | UNKNOWN | 202 | 응답 유실·형식 불일치·미접수를 보증할 수 없는 증권사 오류. 자동 재시도 금지. |
 
+## 실행 요청 키
+
+```http
+POST /api/v1/accounts/{accountId}/order-drafts/{draftId}/execute
+Idempotency-Key: 68401d4e-c8e9-4d4a-8921-cbda115cb125
+Authorization: Bearer <access-token>
+X-CSRF-TOKEN: <csrf-token>
+Content-Type: application/json
+```
+
+클라이언트는 사용자가 실행을 확인할 때 새 UUID를 만들고 같은 실행의 재시도에 재사용한다. 초안 생성 키와 실행 키는 독립적이다. 승인 옵션 발급과 GET에는 키가 필요 없다. 기존 실행 클라이언트도 헤더를 추가해야 한다.
+
+| 같은 회원의 실행 요청 | 결과 |
+| --- | --- |
+| 헤더 누락·중복·잘못된 UUID | 400 ORDER_INVALID_INPUT |
+| 같은 키와 같은 초안 | 저장된 최신 상태 또는 최초 전송 전 오류 재현 |
+| 같은 키와 다른 계좌·초안 | 본인 계좌 확인 후 409 ORDER_IDEMPOTENCY_CONFLICT |
+| 새 키와 기존 실행 초안 | 새 키도 같은 초안에 연결하고 기존 결과만 반환 |
+| 새 키와 새 초안 | 인증과 선점 성공 시에만 제출 |
+
+같은 실행인지 판별할 때 회원과 계좌, 변경할 수 없는 초안 ID를 비교한다. 재인증마다 달라지는 ceremonyId와 서명은 비교 대상에서 제외한다. 다른 회원은 동일 UUID를 독립적으로 사용할 수 있다. 키는 실행 기록과 함께 보존하며 초안 만료 시 삭제하지 않는다. V8 이전 실행은 최초 POST 재요청 때 키를 연결한다.
+
+## 오류 응답
+
+주문과 계좌의 업무 오류는 OrderError·AccountError에서 정의하고 공통 처리기가 HTTP 상태, code, traceId, retryable을 담은 application/problem+json으로 변환한다. 형식이 깨진 JSON 등 MVC 요청 오류는 400 INVALID_REQUEST다. 패스키 실패와 CSRF 차단은 회원 인증 오류 계약을 따른다.
+
+- 키 재사용 충돌은 ORDER_IDEMPOTENCY_CONFLICT, 다른 초안이 계좌를 선점한 경우는 ORDER_ACCOUNT_BUSY다. 둘 다 409이며 자동으로 새 키를 발급해 재전송하지 않는다.
+- 증권사 사전 조회가 불가능해 전송하지 못하면 503 ORDER_PREFLIGHT_UNAVAILABLE를 반환한다. 조회 전용 API와 달리 실행의 retryable은 false다.
+- 결과 저장이 불확실하면 503 ORDER_RESULT_UNCONFIRMED로 안내한다. 증권사 응답이 불확실하되 UNKNOWN을 저장했다면 202다. 두 경우 모두 먼저 실행 기록을 확인한다.
+- 일반 일시 DB 장애는 503 DEPENDENCY_UNAVAILABLE, 분류할 수 없는 결함은 500 INTERNAL_ERROR다. 내부 원인, 요청 키, 서명을 응답에 노출하지 않는다.
+
 ## 중복과 장애 처리
 
-- 실행의 멱등 키는 초안 ID다. 같은 초안의 재요청에는 기존 기록만 반환한다. 다른 초안으로 새 주문을 생성해도 이전 주문을 취소하지 않는다.
+- V8의 order_execution_keys 기본 키는 (member_id, request_key)다. 최초 실행 키, 초안별 실행 행, 선점 이벤트를 한 트랜잭션에서 저장한다. 인증 실패·만료·다른 초안의 계좌 선점으로 실행이 시작되지 않으면 키도 소진하지 않는다.
+- 단일 JVM에서는 같은 초안에 대한 패스키 검증과 선점 구간에만 잠금을 사용한다. 서버 간 중복 전송은 MySQL의 회원 행 잠금, 초안 기본 키와 계좌별 미확정 유일 제약으로 막는다. 외부 전송은 모든 잠금을 해제한 뒤 진행한다. 다른 서버가 같은 인증을 소비하고 아직 선점하지 않았다면 재인증 오류가 발생할 수 있으므로 실행 기록부터 조회한다.
 - 웹 인증과 DB 선점이 끝난 뒤 증권사 계좌를 대조하고 매수 한도 또는 매도 가능 수량을 다시 확인한다. 전송 직전에 만료를 재확인한다. 한도 초과는 422, 만료는 410이다. 비활성은 503이다.
 - V6의 선점과 각 결과 변경은 해당 Outbox 행과 함께 커밋된다. 외부 HTTP 요청은 DB 트랜잭션 밖에서 단일 제출한다. 이벤트 발행기와 체결 동기화는 포함하지 않는다.
 - SUBMITTING과 UNKNOWN은 같은 계좌의 다른 제출도 409로 차단한다. 결과가 불명확하면 자동으로 재전송하거나 잠금을 해제하지 않는다. 키움 모의투자 주문 내역을 직접 대조해야 하며 자동 복구 API는 없다. 기록 조회는 키움 체결 내역을 실시간 조회하지 않는다.
@@ -39,7 +71,7 @@
 
 ## 무엇을 보장하는가
 
-같은 매수 버튼을 두 번 눌렀을 때 **같은 의도를 같은 키로 식별하는 것**은 클라이언트와 서버의 공동 책임이다. 초안 생성은 회원·계좌·Idempotency-Key 조합으로 한 건만 저장한다. 동일 키에 다른 조건이 오면 409다. 실행은 초안 ID를 사용하므로 새 인증 요청을 발급받아도 같은 초안으로 두 번 제출할 수 없다. 서로 다른 키로 똑같은 주식과 수량을 지정하면 별개의 주문이 될 수 있다.
+같은 매수 버튼을 두 번 눌렀을 때 **같은 의도를 같은 키로 식별하는 것**은 클라이언트와 서버의 공동 책임이다. 초안 생성은 회원·계좌·Idempotency-Key 조합으로 한 건만 저장한다. 동일 키에 다른 조건이 오면 409다. 실행은 초안 ID를 사용하므로 새 인증 요청을 발급받아도 같은 초안으로 두 번 제출할 수 없다. 종목과 수량이 같아도 서로 다른 초안과 다른 실행 키를 사용하면 별개 주문이 될 수 있다.
 
 ```mermaid
 sequenceDiagram
@@ -49,7 +81,7 @@ sequenceDiagram
     participant K as 키움 모의 서버
     A->>S: 초안 ID와 패스키 서명
     S->>S: 소유자·세션·초안·일회 인증 확인
-    S->>D: T1 실행 선점과 SUBMITTING 이벤트 커밋
+    S->>D: T1 실행 키·초안 선점·SUBMITTING 이벤트 커밋
     alt 선점 실패
         D-->>S: 기존 초안 결과 또는 다른 초안과 경합
         S-->>A: 기존 결과 또는 409
@@ -65,6 +97,9 @@ sequenceDiagram
 
 | 장애가 발생한 시점 | 남는 상태와 다음 동작 | 검증 방법 |
 | --- | --- | --- |
+| 같은 초안과 같은 서명으로 HTTP 100건 동시 제출 | 키 1개 공유, 키 100개 각각 사용 시나리오별 증권사 대역 호출 1회 | PasskeyIntegrationTests의 hundredConcurrentExecutions 두 시나리오 |
+| 한 회원의 서로 다른 계좌·초안 100개가 같은 실행 키로 경합 | 실행·키·선점 이벤트 각 1건, 충돌 99건 | ExecutionStoreIntegrationTests.oneHundredAuthorizedDraftsCompetingForSameMemberKeyCommitOnlyOneExecution |
+| 키 저장 제약 위반 | 선점과 이벤트도 함께 롤백 | ExecutionStoreIntegrationTests.failedKeyInsertRollsBackClaimAndOutbox |
 | 4개 초안을 16개 요청이 동시 선점 | 동일 계좌의 승자 1건과 선점 이벤트 1건 | ExecutionStoreIntegrationTests.contentionAcrossDraftsKeepsOneClaimAndOneEvent |
 | 증권사 응답 대기 중 같은 승인 재전송 | 202 SUBMITTING. 완료 뒤에는 최초 주문번호 반환 | PasskeyIntegrationTests.replayWhileBrokerIsPendingReadsCommittedClaimThenFinalReceipt |
 | 주문 본문을 수신한 직후 연결 종료 | UNKNOWN. HTTP 본문 재구독 차단, 다음 주문도 차단 | KiwoomAccountClientTests 및 PasskeyIntegrationTests.lostBrokerResponseBlocksAnotherDraftAndNeverResends |
@@ -76,7 +111,7 @@ T2에서 일시적인 DB 오류가 발생하고 재조회 결과가 여전히 SU
 
 ## 장애 대응과 배포
 
-1. 전송을 끄고 기존 실행 요청이 끝난 뒤 V7을 적용한다. 기존 Outbox의 선점 토큰을 채우고 필수 열로 전환하므로 V6 쓰기 프로세스와 혼용하지 않는다. 마이그레이션 실패 시 기존 데이터와 제약을 대조한다.
+1. 전송을 끄고 기존 실행 요청이 끝난 뒤 V8까지 순서대로 적용한다. 이전 버전과 새 버전이 동시에 주문을 제출하지 않게 한다. 기존 Outbox의 선점 토큰을 채우고 필수 열로 전환하므로 V6 쓰기 프로세스와 혼용하지 않는다. 마이그레이션 실패 시 기존 데이터와 제약을 대조한다.
 2. 아래 집계로 장기 미확정 건과 이벤트 누락을 확인한다. 서버 시각은 UTC를 사용한다. 정상적인 요청 처리 시간도 포함되므로 지연만으로 재전송하거나 잠금을 삭제하지 않는다.
 3. 미확정 건은 접근 권한이 있는 담당자가 계좌·종목·방향·수량·가격·시간과 키움 주문 내역을 대조한다. 조건이 같은 주문이 여러 건이면 임의로 매칭하지 않는다. 이 버전은 미확정 상태를 자동 해제하지 않는다. 증권사 오류 코드가 미접수를 보증한다고 확인되기 전에는 오류 메시지만으로 거절을 추정하지 않는다.
 

@@ -9,7 +9,9 @@ public interface ExecutionStore {
 
     Optional<Execution> pending(String memberId, String accountId);
 
-    boolean claim(String memberId, String accountId, String draftId, Instant now);
+    Optional<Execution> replay(String memberId, String accountId, String draftId, String key);
+
+    boolean claim(String memberId, String accountId, String draftId, String key, Instant now);
 
     default Execution finish(
             String memberId, String accountId, String draftId, String status, String orderNumber, Instant now) {
