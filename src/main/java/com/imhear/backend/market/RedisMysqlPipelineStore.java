@@ -1,5 +1,6 @@
 package com.imhear.backend.market;
 
+import com.imhear.backend.domain.market.domain.PreviousClose;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lettuce.core.ClientOptions;
@@ -7,6 +8,7 @@ import io.lettuce.core.SocketOptions;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
@@ -100,6 +102,28 @@ final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseable {
                         (rs, index) -> rs.getString(1),
                         dataset,
                         symbol)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public Optional<PreviousClose> previousClose(String dataset, String symbol, LocalDate businessDate) {
+        return jdbc
+                .query(
+                        """
+                SELECT dataset, symbol, business_date, reference_date, price
+                FROM processing_reference
+                WHERE dataset = ? AND symbol = ? AND business_date = ?
+                """,
+                        (rs, index) -> new PreviousClose(
+                                rs.getString("dataset"),
+                                rs.getString("symbol"),
+                                rs.getObject("business_date", LocalDate.class),
+                                rs.getObject("reference_date", LocalDate.class),
+                                rs.getBigDecimal("price")),
+                        dataset,
+                        symbol,
+                        businessDate)
                 .stream()
                 .findFirst();
     }
