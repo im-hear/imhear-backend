@@ -12,8 +12,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.bind.annotation.*;
 
 class ErrorHandlingArchitectureTests {
-    private static final Set<String> LEGACY =
-            Set.of("com.imhear.backend.market.MarketErrors", "com.imhear.backend.market.stream.QuoteStreamErrors");
+    private static final Set<String> LEGACY = Set.of(
+            "com.imhear.backend.domain.market.controller.MarketErrors",
+            "com.imhear.backend.domain.market.stream.QuoteStreamErrors");
 
     private static final ArchRule ADVICE_REUSE = classes()
             .that()
@@ -21,9 +22,9 @@ class ErrorHandlingArchitectureTests {
             .or()
             .areMetaAnnotatedWith(ControllerAdvice.class)
             .and()
-            .doNotHaveFullyQualifiedName("com.imhear.backend.market.MarketErrors")
+            .doNotHaveFullyQualifiedName("com.imhear.backend.domain.market.controller.MarketErrors")
             .and()
-            .doNotHaveFullyQualifiedName("com.imhear.backend.market.stream.QuoteStreamErrors")
+            .doNotHaveFullyQualifiedName("com.imhear.backend.domain.market.stream.QuoteStreamErrors")
             .should()
             .beAssignableTo(GlobalExceptionHandler.class)
             .because("신규 Advice는 중앙 MVC 4xx/5xx 분류와 안전한 응답 정책을 재사용한다");
