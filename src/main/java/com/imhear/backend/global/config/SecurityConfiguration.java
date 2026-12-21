@@ -124,6 +124,8 @@ public class SecurityConfiguration {
                                 .permitAll()
                                 .requestMatchers(
                                         HttpMethod.GET,
+                                        "/api/v1/market/ranking",
+                                        "/api/v1/market/indices",
                                         "/api/v1/quotes/**",
                                         "/api/v1/bars/**",
                                         "/api/v1/charts/*",
