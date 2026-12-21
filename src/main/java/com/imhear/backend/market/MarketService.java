@@ -1,11 +1,14 @@
 package com.imhear.backend.market;
 
+import com.imhear.backend.market.MarketData.PreviousCloseStatus;
+import com.imhear.backend.market.MarketData.QuoteChange;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -16,12 +19,14 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class MarketService {
+    private static final ZoneId KRX_ZONE = ZoneId.of("Asia/Seoul");
     private static final DateTimeFormatter ORDER_TIME =
             DateTimeFormatter.ofPattern("uuuuMMddHHmmssSSSSSS", Locale.ROOT).withZone(ZoneOffset.UTC);
     private final PipelineStore store;
@@ -37,6 +42,43 @@ public class MarketService {
     }
 
     public MarketData.Quote quote(String symbol) {
+        return withPreviousClose(latestQuote(symbol));
+    }
+
+    // SSE recovery consumes only the original tick through snapshot().
+    MarketData.Quote snapshotWithChange(String symbol) {
+        return withPreviousClose(snapshot(symbol));
+    }
+
+    private MarketData.Quote withPreviousClose(MarketData.Quote quote) {
+        if (quote.asOf() == null || quote.sample() || quote.status().equals("future")) {
+            return quote.withChange(QuoteChange.absent(PreviousCloseStatus.NOT_APPLICABLE));
+        }
+        var day = quote.asOf().atZone(KRX_ZONE).toLocalDate();
+        // Resolve only the selected tick, never both stale cache and DB candidates.
+        try {
+            var reference = store.previousClose(quote.dataset(), quote.symbol(), day);
+            if (reference.isEmpty()) {
+                return quote.withChange(QuoteChange.absent(PreviousCloseStatus.MISSING));
+            }
+            var close = reference.get();
+            if (!close.validFor(quote.dataset(), quote.symbol(), day)) {
+                return quote.withChange(QuoteChange.absent(PreviousCloseStatus.INVALID));
+            }
+            var change = close.compare(new BigDecimal(quote.price()));
+            return quote.withChange(new QuoteChange(
+                    close.price().toPlainString(),
+                    close.referenceDate(),
+                    change.amount().toPlainString(),
+                    change.rate().toPlainString(),
+                    change.direction(),
+                    PreviousCloseStatus.AVAILABLE));
+        } catch (DataAccessException failure) {
+            return quote.withChange(QuoteChange.absent(PreviousCloseStatus.UNAVAILABLE));
+        }
+    }
+
+    private MarketData.Quote latestQuote(String symbol) {
         validateSymbol(symbol);
         MarketData.Quote cached = null;
         try {
