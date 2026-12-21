@@ -1,18 +1,36 @@
 package com.imhear.backend.domain.order.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
 
+import com.imhear.backend.domain.account.service.AccountService;
 import com.imhear.backend.domain.member.config.MemberPersistenceConfiguration;
 import com.imhear.backend.domain.member.domain.Member;
+import com.imhear.backend.domain.member.domain.MemberIdentity;
 import com.imhear.backend.domain.member.repository.MemberRepository;
+import com.imhear.backend.domain.member.service.OrderPasskeyService;
 import com.imhear.backend.domain.order.dto.OrderDraft;
+import com.imhear.backend.domain.order.service.OrderService;
+import com.imhear.backend.domain.order.service.PaperOrderService;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfEnvironmentVariable(named = "MEMBER_INTEGRATION", matches = "true")
 @SpringBootTest(
@@ -30,7 +48,10 @@ class ExecutionStoreIntegrationTests {
     DraftStore drafts;
 
     @Autowired
-    ExecutionStore executions;
+    JpaExecutionStore executions;
+
+    @Autowired
+    PlatformTransactionManager transactions;
 
     @Autowired
     javax.sql.DataSource dataSource;
@@ -90,6 +111,152 @@ class ExecutionStoreIntegrationTests {
         executions.finish(member, account, loser, "UNKNOWN", null, now.plusSeconds(3));
         assertThat(executions.claim(member, account, draft(), now.plusSeconds(4)))
                 .isFalse();
+    }
+
+    @Test
+    void contentionAcrossDraftsKeepsOneClaimAndOneEvent() throws Exception {
+        var ids = List.of(draft(), draft(), draft(), draft());
+        int callers = 16;
+        var start = new CyclicBarrier(callers);
+        var results = new ArrayList<Future<Boolean>>();
+        try (var executor = Executors.newFixedThreadPool(callers)) {
+            for (int i = 0; i < callers; i++) {
+                String id = ids.get(i % ids.size());
+                results.add(executor.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    return executions.claim(member, account, id, now);
+                }));
+            }
+            int wins = 0;
+            for (var result : results) {
+                if (result.get(20, TimeUnit.SECONDS)) wins++;
+            }
+            assertThat(wins).isOne();
+        }
+        String winner = executions.pending(member, account).orElseThrow().draftId();
+        assertThat(ids).contains(winner);
+        assertThat(executions.pending(uuid(), account)).isEmpty();
+        assertThat(executions.pending(member, uuid())).isEmpty();
+        assertThat(new JdbcTemplate(dataSource)
+                        .queryForList(
+                                """
+                SELECT o.draft_id FROM order_execution_outbox o JOIN order_drafts d ON d.draft_id=o.draft_id
+                WHERE d.account_id=?
+                """,
+                                String.class,
+                                account))
+                .containsExactly(winner);
+        var unknown = executions.finish(member, account, winner, "UNKNOWN", null, now);
+        assertThat(executions.pending(member, account)).contains(unknown);
+    }
+
+    @Test
+    void duplicateResultEventRollsBackResultAndPendingAccountRelease() {
+        String id = draft();
+        assertThat(executions.claim(member, account, id, now)).isTrue();
+        // 실제 MySQL 트랜잭션 안에서 같은 결과를 두 번 기록해 두 번째 INSERT만 실패시킨다.
+        assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+                    assertThat(executions.complete(member, account, id, "ACCEPTED", "001", now, null))
+                            .isOne();
+                    assertThat(executions.recordResult(id, "ACCEPTED")).isOne();
+                    executions.recordResult(id, "ACCEPTED");
+                }))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(executions.pending(member, account).orElseThrow().status()).isEqualTo("SUBMITTING");
+        assertThat(executions.claim(member, account, draft(), now)).isFalse();
+        assertThat(new JdbcTemplate(dataSource)
+                        .queryForList("SELECT status FROM order_execution_outbox WHERE draft_id=?", String.class, id))
+                .containsExactly("SUBMITTING");
+        assertThat(executions
+                        .finish(member, account, id, "ACCEPTED", "001", now)
+                        .orderNumber())
+                .isEqualTo("001");
+    }
+
+    @Test
+    void persistsRejectionReasonAndMonotonicMicrosecondTimestamp() {
+        String id = draft();
+        assertThat(executions.claim(member, account, id, now.plusNanos(999))).isTrue();
+        assertThat(executions.pending(member, account).orElseThrow().updatedAt())
+                .isEqualTo(now);
+        var result = executions.finish(
+                member, account, id, "REJECTED", null, now.minusSeconds(1), "PAPER_ACCOUNT_CAPACITY_EXCEEDED");
+        assertThat(result.updatedAt()).isEqualTo(now.plusNanos(1000));
+        assertThat(result.failureCode()).isEqualTo("PAPER_ACCOUNT_CAPACITY_EXCEEDED");
+        assertThat(executions.pending(member, account)).isEmpty();
+        assertThat(executions.finish(member, account, id, "UNKNOWN", null, now)).isEqualTo(result);
+    }
+
+    @Test
+    void databaseRejectsInvalidOwnershipNumbersOutboxAndResultRewrites() {
+        String id = draft();
+        var jdbc = new JdbcTemplate(dataSource);
+        String insert =
+                """
+                INSERT INTO order_executions (draft_id,member_id,account_id,claim_token,status,updated_at)
+                VALUES (?,?,?,UUID(),'SUBMITTING',NOW(6))
+                """;
+        assertThatThrownBy(() -> jdbc.update(insert, id, uuid(), account)).isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update(insert, id, member, uuid())).isInstanceOf(DataAccessException.class);
+        assertThat(executions.claim(member, account, id, now)).isTrue();
+        for (String number : List.of("0000", " 1", "A1", "1.2", "1\n", "123456789012345678901")) {
+            assertThatThrownBy(() -> jdbc.update(
+                            "UPDATE order_executions SET status='ACCEPTED',order_number=? WHERE draft_id=?",
+                            number,
+                            id))
+                    .isInstanceOf(DataAccessException.class);
+        }
+        for (String invalid : List.of(
+                "status='unknown'",
+                "status='INVALID'",
+                "claim_token=UUID()",
+                "failure_code='PAPER_ACCOUNT_EXPIRED'",
+                "status='REJECTED',failure_code='invalid text'")) {
+            assertThatThrownBy(() -> jdbc.update("UPDATE order_executions SET " + invalid + " WHERE draft_id=?", id))
+                    .isInstanceOf(DataAccessException.class);
+        }
+        assertThatThrownBy(() -> jdbc.update(
+                        """
+                INSERT INTO order_execution_outbox (draft_id,status,occurred_at,claim_token)
+                SELECT draft_id,'REJECTED',updated_at,claim_token FROM order_executions WHERE draft_id=?
+                """,
+                        id))
+                .isInstanceOf(DataAccessException.class);
+        executions.finish(member, account, id, "UNKNOWN", null, now);
+        assertThatThrownBy(() -> jdbc.update("UPDATE order_executions SET status='REJECTED' WHERE draft_id=?", id))
+                .isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
+    void interruptedAfterDispatchFreshServiceReadsCommittedClaimEvenAfterExpiry() {
+        var id = draft();
+        var clock = Clock.fixed(now, ZoneOffset.UTC);
+        var broker = mock(AccountService.class);
+        var auth = mock(OrderPasskeyService.class);
+        var user = new MemberIdentity(member, "session");
+        var proof = tools.jackson.databind.json.JsonMapper.builder().build().createObjectNode();
+        var storage = Optional.<ExecutionStore>of(executions);
+        var orders = new OrderService(broker, Optional.of(drafts), clock, Duration.ofMinutes(1));
+        var first = new PaperOrderService(orders, broker, Optional.of(auth), storage, clock, true);
+        // Error로 전송 이후 정상 반환과 예외 처리 경로를 모두 건너뛰어 커밋된 선점만 남긴다.
+        class SimulatedStop extends Error {}
+        when(broker.submitPaper(eq(member), eq(account), any(), anyBoolean(), any(), any(), any()))
+                .thenThrow(new SimulatedStop());
+        assertThatThrownBy(() -> first.execute(user, account, id, "challenge", proof))
+                .isInstanceOf(SimulatedStop.class);
+        var later = Clock.offset(clock, Duration.ofHours(2));
+        var fresh = new PaperOrderService(
+                new OrderService(broker, Optional.of(drafts), later, Duration.ofMinutes(1)),
+                broker,
+                Optional.empty(),
+                storage,
+                later,
+                false);
+        var replay = fresh.execute(user, account, id, "challenge", proof);
+        assertThat(replay.status()).isEqualTo("SUBMITTING");
+        assertThat(fresh.pending(user, account)).contains(replay);
+        assertThat(fresh.result(user, account, id)).isEqualTo(replay);
+        verify(broker).submitPaper(any(), any(), any(), anyBoolean(), any(), any(), any());
     }
 
     private boolean race(String a, String b) throws Exception {

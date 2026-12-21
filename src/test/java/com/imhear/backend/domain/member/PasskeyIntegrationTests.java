@@ -14,6 +14,9 @@ import java.net.*;
 import java.net.http.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -114,6 +117,113 @@ class PasskeyIntegrationTests {
                 .thenReturn(new TradingLimits("70000", "700000", "10"));
         when(accounts.submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any()))
                 .thenReturn(new PaperReceipt("ACCEPTED", "0000123"));
+        String base = paperDraft(account);
+        var proof = paperProof(base, device, member, 1);
+        var accepted = post(base + "/execute", proof);
+        assertThat(accepted.statusCode()).isEqualTo(200);
+        assertThat(body(accepted).path("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(body(post(base + "/execute", proof))).isEqualTo(body(accepted));
+        assertThat(body(get(base + "/execution", access))).isEqualTo(body(accepted));
+        assertThat(get("/api/v1/accounts/" + account + "/pending-execution", access)
+                        .statusCode())
+                .isEqualTo(204);
+        verify(accounts).submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any());
+    }
+
+    @Test
+    void replayWhileBrokerIsPendingReadsCommittedClaimThenFinalReceipt() throws Exception {
+        var device = new PasskeyDevice();
+        String member = signup(email(), device).at("/authentication/member/id").asText();
+        String account = UUID.randomUUID().toString();
+        when(accounts.tradingLimits(member, account, "005930", true, "70000"))
+                .thenReturn(new TradingLimits("70000", "700000", "10"));
+        var dispatched = new CountDownLatch(1);
+        var respond = new CountDownLatch(1);
+        when(accounts.submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any()))
+                .thenAnswer(call -> {
+                    dispatched.countDown();
+                    if (!respond.await(8, TimeUnit.SECONDS)) throw new AssertionError("Broker response not released");
+                    return new PaperReceipt("ACCEPTED", "0000123");
+                });
+        String base = paperDraft(account);
+        var proof = paperProof(base, device, member, 1);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var original = worker.submit(() -> post(base + "/execute", proof));
+            try {
+                assertThat(dispatched.await(5, TimeUnit.SECONDS)).isTrue();
+                var pending = post(base + "/execute", proof);
+                assertThat(pending.statusCode()).isEqualTo(202);
+                assertThat(body(pending).path("status").asText()).isEqualTo("SUBMITTING");
+                assertThat(body(get(base + "/execution", access))).isEqualTo(body(pending));
+                assertThat(body(get("/api/v1/accounts/" + account + "/pending-execution", access)))
+                        .isEqualTo(body(pending));
+            } finally {
+                respond.countDown();
+            }
+            var accepted = original.get(10, TimeUnit.SECONDS);
+            assertThat(accepted.statusCode()).isEqualTo(200);
+            assertThat(body(accepted).path("status").asText()).isEqualTo("ACCEPTED");
+            assertThat(body(accepted).path("orderNumber").asText()).isEqualTo("0000123");
+            assertThat(body(post(base + "/execute", proof))).isEqualTo(body(accepted));
+            assertThat(body(get(base + "/execution", access))).isEqualTo(body(accepted));
+            assertThat(get("/api/v1/accounts/" + account + "/pending-execution", access)
+                            .statusCode())
+                    .isEqualTo(204);
+        }
+        verify(accounts).submitPaper(any(), any(), any(), anyBoolean(), any(), any(), any());
+    }
+
+    @Test
+    void lostBrokerResponseBlocksAnotherDraftAndNeverResends() throws Exception {
+        var device = new PasskeyDevice();
+        String member = signup(email(), device).at("/authentication/member/id").asText();
+        String account = UUID.randomUUID().toString();
+        when(accounts.tradingLimits(member, account, "005930", true, "70000"))
+                .thenReturn(new TradingLimits("70000", "700000", "10"));
+        when(accounts.submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any()))
+                .thenThrow(new java.io.UncheckedIOException(new SocketTimeoutException()));
+        String base = paperDraft(account);
+        var proof = paperProof(base, device, member, 1);
+        var uncertain = post(base + "/execute", proof);
+        assertThat(uncertain.statusCode()).isEqualTo(202);
+        assertThat(body(uncertain).path("status").asText()).isEqualTo("UNKNOWN");
+        var retry = post(base + "/execute", proof);
+        assertThat(retry.statusCode()).isEqualTo(202);
+        assertThat(body(retry)).isEqualTo(body(uncertain));
+        String another = paperDraft(account);
+        assertThat(another).isNotEqualTo(base);
+        var blocked = post(another + "/execute", paperProof(another, device, member, 2));
+        assertThat(blocked.statusCode()).isEqualTo(409);
+        assertThat(body(blocked).path("code").asText()).isEqualTo("ORDER_ACCOUNT_BUSY");
+        assertThat(get(another + "/execution", access).statusCode()).isEqualTo(404);
+        assertThat(body(get(base + "/execution", access))).isEqualTo(body(uncertain));
+        verify(accounts).submitPaper(any(), any(), any(), anyBoolean(), any(), any(), any());
+    }
+
+    @Test
+    void localRejectionReplaysSameProblemAndDoesNotRetryTheProvider() throws Exception {
+        var device = new PasskeyDevice();
+        String member = signup(email(), device).at("/authentication/member/id").asText();
+        String account = UUID.randomUUID().toString();
+        when(accounts.tradingLimits(member, account, "005930", true, "70000"))
+                .thenReturn(new TradingLimits("70000", "700000", "10"));
+        var reason = com.imhear.backend.domain.account.exception.AccountError.CAPACITY_EXCEEDED;
+        when(accounts.submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any()))
+                .thenThrow(new BusinessException(reason));
+        String base = paperDraft(account);
+        var proof = paperProof(base, device, member, 1);
+        for (int i = 0; i < 2; i++) {
+            var failed = post(base + "/execute", proof);
+            assertThat(failed.statusCode()).isEqualTo(422);
+            assertThat(body(failed).path("code").asText()).isEqualTo(reason.code());
+        }
+        var rejected = body(get(base + "/execution", access));
+        assertThat(rejected.path("status").asText()).isEqualTo("REJECTED");
+        assertThat(rejected.path("failureCode").asText()).isEqualTo(reason.code());
+        verify(accounts).submitPaper(any(), any(), any(), anyBoolean(), any(), any(), any());
+    }
+
+    private String paperDraft(String account) throws Exception {
         String path = "/api/v1/accounts/" + account + "/order-drafts";
         var draft = post(
                 path,
@@ -129,19 +239,17 @@ class PasskeyIntegrationTests {
                         "quantity",
                         "2"));
         assertThat(draft.statusCode()).isEqualTo(200);
-        String base = path + "/" + body(draft).path("draftId").asText();
+        return path + "/" + body(draft).path("draftId").asText();
+    }
+
+    private Map<String, Object> paperProof(String base, PasskeyDevice device, String member, long counter)
+            throws Exception {
         var challenge = post(base + "/approval/options", Map.of());
         assertThat(challenge.statusCode()).isEqualTo(200);
         var options = body(challenge);
-        var proof = finish(
+        return finish(
                 options,
-                device.assertion(options.path("publicKey").path("challenge").asText(), ORIGIN, member, 1, true));
-        var accepted = post(base + "/execute", proof);
-        assertThat(accepted.statusCode()).isEqualTo(200);
-        assertThat(body(accepted).path("status").asText()).isEqualTo("ACCEPTED");
-        assertThat(body(post(base + "/execute", proof))).isEqualTo(body(accepted));
-        assertThat(body(get(base + "/execution", access))).isEqualTo(body(accepted));
-        verify(accounts).submitPaper(eq(member), eq(account), eq("005930"), eq(true), eq("70000"), eq("2"), any());
+                device.assertion(options.path("publicKey").path("challenge").asText(), ORIGIN, member, counter, true));
     }
 
     @Test

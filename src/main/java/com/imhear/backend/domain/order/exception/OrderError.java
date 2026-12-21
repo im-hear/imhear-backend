@@ -12,6 +12,7 @@ public enum OrderError implements BusinessErrorCode {
     EXECUTION_DISABLED,
     ALREADY_CLAIMED,
     ACCOUNT_BUSY,
+    RESULT_UNCONFIRMED,
     STORE_UNAVAILABLE;
 
     @Override

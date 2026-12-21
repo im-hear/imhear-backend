@@ -47,7 +47,7 @@ class PaperOrderServiceTests {
 
     private Execution outcome(String status, String number) {
         var row = new Execution(id, status, number, now);
-        when(store.finish("m", "a", id, status, number, now)).thenReturn(row);
+        when(store.finish("m", "a", id, status, number, now, null)).thenReturn(row);
         return row;
     }
 
@@ -69,7 +69,7 @@ class PaperOrderServiceTests {
         calls.verify(auth).verify("m", "sid", binding, "challenge", proof);
         calls.verify(store).claim("m", "a", id, now);
         calls.verify(accounts).submitPaper("m", "a", "005930", true, "2000", "1", end);
-        calls.verify(store).finish("m", "a", id, "ACCEPTED", "001", now);
+        calls.verify(store).finish("m", "a", id, "ACCEPTED", "001", now, null);
         verify(accounts, times(1)).submitPaper(any(), any(), any(), anyBoolean(), any(), any(), any());
     }
 
@@ -134,7 +134,64 @@ class PaperOrderServiceTests {
         when(store.claim("m", "a", id, now)).thenReturn(true);
         when(accounts.submitPaper("m", "a", "005930", true, "2000", "1", end))
                 .thenThrow(new BusinessException(AccountError.CAPACITY_EXCEEDED));
-        assertThrows(BusinessException.class, this::submit);
-        verify(store).finish("m", "a", id, "REJECTED", null, now);
+
+        var code = AccountError.CAPACITY_EXCEEDED.code();
+        var rejected = new Execution(id, "REJECTED", null, now, code);
+        when(store.finish("m", "a", id, "REJECTED", null, now, code)).thenReturn(rejected);
+        assertEquals(code, assertThrows(BusinessException.class, this::submit).code());
+        when(store.find("m", "a", id)).thenReturn(Optional.of(rejected));
+        assertEquals(code, assertThrows(BusinessException.class, this::submit).code());
+        assertEquals(rejected, service.result(owner, "a", id));
+        verify(accounts).submitPaper("m", "a", "005930", true, "2000", "1", end);
+    }
+
+    private Execution accepted() {
+        givenDraft(end);
+        when(store.claim("m", "a", id, now)).thenReturn(true);
+        when(accounts.submitPaper("m", "a", "005930", true, "2000", "1", end))
+                .thenReturn(new PaperReceipt("ACCEPTED", "001"));
+        return new Execution(id, "ACCEPTED", "001", now);
+    }
+
+    @Test
+    void commitAckLostReadsDurableReceiptWithoutSecondWrite() {
+        var result = accepted();
+        when(store.find("m", "a", id)).thenReturn(Optional.empty()).thenReturn(Optional.of(result));
+        when(store.finish("m", "a", id, "ACCEPTED", "001", now, null))
+                .thenThrow(new org.springframework.transaction.TransactionSystemException("ack lost"));
+        assertEquals(result, submit());
+        assertEquals(result, submit());
+        verify(store).finish("m", "a", id, "ACCEPTED", "001", now, null);
+        verify(accounts).submitPaper("m", "a", "005930", true, "2000", "1", end);
+    }
+
+    @Test
+    void rollbackRetriesOnlyLocalCompareAndSet() {
+        var result = accepted();
+        when(store.find("m", "a", id))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new Execution(id, "SUBMITTING", null, now)));
+        when(store.finish("m", "a", id, "ACCEPTED", "001", now, null))
+                .thenThrow(new org.springframework.dao.CannotAcquireLockException("deadlock"))
+                .thenReturn(result);
+        assertEquals(result, submit());
+        verify(store, times(2)).finish("m", "a", id, "ACCEPTED", "001", now, null);
+        verify(accounts).submitPaper("m", "a", "005930", true, "2000", "1", end);
+    }
+
+    @Test
+    void lostReceiptAfterRestartKeepsClaimAndNeverResends() {
+        accepted();
+        var pending = new Execution(id, "SUBMITTING", null, now);
+        when(store.find("m", "a", id)).thenReturn(Optional.empty()).thenReturn(Optional.of(pending));
+        when(store.finish("m", "a", id, "ACCEPTED", "001", now, null))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("constraint"));
+        assertEquals(
+                "ORDER_RESULT_UNCONFIRMED",
+                assertThrows(BusinessException.class, this::submit).code());
+        var restarted = new PaperOrderService(drafts, accounts, Optional.of(auth), Optional.of(store), clock, true);
+        assertEquals(pending, restarted.execute(owner, "a", id, "challenge", proof));
+        verify(store).finish("m", "a", id, "ACCEPTED", "001", now, null);
+        verify(accounts).submitPaper("m", "a", "005930", true, "2000", "1", end);
     }
 }

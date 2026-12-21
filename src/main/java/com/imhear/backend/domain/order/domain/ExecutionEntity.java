@@ -28,5 +28,11 @@ public class ExecutionEntity {
     @Column(nullable = false)
     private Instant updatedAt;
 
+    @Column(length = 80)
+    private String failureCode;
+
+    @Column(name = "pending_account", length = 36, insertable = false, updatable = false)
+    private String pendingAccount;
+
     protected ExecutionEntity() {}
 }

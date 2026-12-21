@@ -7,6 +7,7 @@ import com.imhear.backend.domain.account.dto.Holding;
 import com.imhear.backend.domain.account.dto.PaperReceipt;
 import com.imhear.backend.domain.account.dto.TradingLimits;
 import com.imhear.backend.global.error.BusinessException;
+import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URI;
@@ -16,6 +17,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import tools.jackson.core.JacksonException;
@@ -99,43 +101,56 @@ public final class KiwoomAccountClient implements AccountReader {
             if (shares.compareTo(new BigInteger(limits.availableQuantity())) > 0
                     || amount.compareTo(new BigInteger(limits.availableAmount())) > 0)
                 throw new BusinessException(CAPACITY_EXCEEDED);
-            var builder = authenticated("/api/dostk/ordr", buy ? "kt10000" : "kt10001", "")
-                    .version(HttpClient.Version.HTTP_1_1);
-            var order = request(
-                    builder,
-                    Map.of(
-                            "dmst_stex_tp",
-                            "KRX",
-                            "stk_cd",
-                            symbol,
-                            "ord_qty",
-                            quantity,
-                            "ord_uv",
-                            limitPrice == null ? "" : limitPrice,
-                            "trde_tp",
-                            limitPrice == null ? "3" : "0",
-                            "cond_uv",
-                            ""));
+            String apiId = buy ? "kt10000" : "kt10001";
+            var builder = authenticated("/api/dostk/ordr", apiId, "").version(HttpClient.Version.HTTP_1_1);
+            var payload = Map.of(
+                    "dmst_stex_tp",
+                    "KRX",
+                    "stk_cd",
+                    symbol,
+                    "ord_qty",
+                    quantity,
+                    "ord_uv",
+                    limitPrice == null ? "" : limitPrice,
+                    "trde_tp",
+                    limitPrice == null ? "3" : "0",
+                    "cond_uv",
+                    "");
+            var order = request(builder, orderBody(JSON.writeValueAsBytes(payload), expiresAt));
             long timeout = remainingTime();
             if (!expiresAt.isAfter(Instant.now())) throw new BusinessException(EXPIRED);
             // 전송 시점부터 통신 실패나 모순된 응답은 접수 여부를 확정할 수 없다. 재전송하지 않는다.
             try {
-                var data = exchange(order, timeout).data();
-                var number = data.path("ord_no");
-                if (data.path("return_code").asInt() != 0) {
-                    if (number.isMissingNode()
-                            || (number.isString() && number.asString().isBlank()))
-                        return new PaperReceipt("REJECTED", null);
-                } else if (number.isString()
-                        && number.asString().matches("[0-9]{1,20}")
-                        && !number.asString().matches("0+")) {
-                    return new PaperReceipt("ACCEPTED", number.asString());
-                }
+                return receipt(exchange(order, timeout), apiId);
             } catch (RuntimeException ignored) {
                 // 금융 응답 원문이나 인증 정보를 예외에 포함하지 않는다.
+                return new PaperReceipt("UNKNOWN", null);
             }
-            return new PaperReceipt("UNKNOWN", null);
         });
+    }
+
+    static HttpRequest.BodyPublisher orderBody(byte[] bytes, Instant expiresAt) {
+        // JDK의 내부 재시도도 같은 본문을 다시 읽을 수 없게 한다. 두 번째 구독은 null 스트림으로 실패한다.
+        var source = new AtomicReference<>(new ByteArrayInputStream(bytes));
+        var once = HttpRequest.BodyPublishers.ofInputStream(
+                () -> expiresAt.isAfter(Instant.now()) ? source.getAndSet(null) : null);
+        return HttpRequest.BodyPublishers.fromPublisher(once, bytes.length);
+    }
+
+    private static PaperReceipt receipt(Response response, String apiId) {
+        var headers = response.headers();
+        if (!headers.allValues("api-id").equals(List.of(apiId))
+                || headers.allValues("cont-yn").stream().anyMatch(value -> !"N".equals(value))
+                || headers.allValues("next-key").stream().anyMatch(value -> !value.isBlank())) throw invalid();
+        var data = response.data();
+        if (data.has("dmst_stex_tp") && !"KRX".equals(required(data, "dmst_stex_tp"))) throw invalid();
+        var number = data.path("ord_no");
+        // 미접수를 보증하는 코드가 확인되기 전에는 외부 오류 문구만으로 계좌 잠금을 풀지 않는다.
+        if (data.path("return_code").asInt() != 0) return new PaperReceipt("UNKNOWN", null);
+        if (!number.isString()
+                || !number.asString().matches("[0-9]{1,20}")
+                || number.asString().matches("0+")) throw invalid();
+        return new PaperReceipt("ACCEPTED", number.asString());
     }
 
     private TradingLimits currentLimits(String symbol, boolean buy, String limitPrice) {
@@ -302,7 +317,8 @@ public final class KiwoomAccountClient implements AccountReader {
     private record Response(HttpHeaders headers, JsonNode data) {}
 
     private Response post(HttpRequest.Builder builder, Map<String, String> payload) {
-        var response = exchange(request(builder, payload), remainingTime());
+        var body = HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(payload));
+        var response = exchange(request(builder, body), remainingTime());
         if (response.data().path("return_code").asInt() != 0) {
             token = null;
             throw new BusinessException(PROVIDER_UNAVAILABLE);
@@ -310,10 +326,10 @@ public final class KiwoomAccountClient implements AccountReader {
         return response;
     }
 
-    private static HttpRequest request(HttpRequest.Builder builder, Map<String, String> payload) {
+    private static HttpRequest request(HttpRequest.Builder builder, HttpRequest.BodyPublisher body) {
         return builder.timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/json;charset=UTF-8")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(payload)))
+                .POST(body)
                 .build();
     }
 

@@ -17,11 +17,12 @@ import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.JsonNode;
 
 @RestController
-@RequestMapping("/api/v1/accounts/{accountId}/order-drafts/{draftId}")
+@RequestMapping("/api/v1/accounts/{accountId}")
 @SecurityRequirement(name = "accessToken")
 @ApiResponse(responseCode = "403", description = "패스키 등록 또는 보안 정보 확인 필요")
 @ApiResponse(responseCode = "404", description = "본인 계좌 또는 주문 기록 없음")
 public class PaperOrderController {
+    private static final String DRAFT = "/order-drafts/{draftId}";
     private final PaperOrderService orders;
 
     public PaperOrderController(PaperOrderService orders) {
@@ -41,7 +42,7 @@ public class PaperOrderController {
         }
     }
 
-    @PostMapping("/approval/options")
+    @PostMapping(DRAFT + "/approval/options")
     @Operation(summary = "모의주문 초안 전용 패스키 인증 시작", description = "X-CSRF-TOKEN과 쿠키가 필요합니다.")
     public ResponseEntity<PasskeyResponses.Options> options(
             @AuthenticationPrincipal MemberIdentity user,
@@ -50,7 +51,7 @@ public class PaperOrderController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(orders.options(user, accountId, draftId));
     }
 
-    @PostMapping(value = "/execute", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PostMapping(value = DRAFT + "/execute", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(
             summary = "패스키 확인 후 키움 모의주문 제출",
             description = "X-CSRF-TOKEN과 쿠키가 필요합니다. 같은 초안은 재전송하지 않습니다. ACCEPTED는 접수이며 체결은 별도입니다.")
@@ -70,7 +71,20 @@ public class PaperOrderController {
                 .body(result);
     }
 
-    @GetMapping("/execution")
+    @GetMapping("/pending-execution")
+    @Operation(summary = "현재 계좌의 미확정 제출 기록 확인", description = "진행 중이거나 결과 미확인인 주문이 없으면 204를 반환합니다.")
+    @ApiResponse(responseCode = "204", description = "미확정 제출 기록 없음")
+    public ResponseEntity<Execution> pending(
+            @AuthenticationPrincipal MemberIdentity user, @PathVariable String accountId) {
+        return orders.pending(user, accountId)
+                .map(row ->
+                        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(row))
+                .orElseGet(() -> ResponseEntity.noContent()
+                        .cacheControl(CacheControl.noStore())
+                        .build());
+    }
+
+    @GetMapping(DRAFT + "/execution")
     @Operation(summary = "초안별 모의주문 제출 결과 조회", description = "서버에 저장한 제출 상태를 조회합니다. 초안 만료 후에도 조회할 수 있습니다.")
     public ResponseEntity<Execution> result(
             @AuthenticationPrincipal MemberIdentity user,

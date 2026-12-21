@@ -3,6 +3,7 @@ package com.imhear.backend.domain.order.service;
 import static com.imhear.backend.domain.order.exception.OrderError.*;
 
 import com.imhear.backend.domain.account.dto.PaperReceipt;
+import com.imhear.backend.domain.account.exception.AccountError;
 import com.imhear.backend.domain.account.service.AccountService;
 import com.imhear.backend.domain.member.domain.MemberIdentity;
 import com.imhear.backend.domain.member.dto.PasskeyResponses;
@@ -12,6 +13,7 @@ import com.imhear.backend.domain.order.dto.OrderDraft;
 import com.imhear.backend.domain.order.repository.ExecutionStore;
 import com.imhear.backend.global.error.BusinessException;
 import java.time.Clock;
+import java.util.Arrays;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -53,6 +55,11 @@ public class PaperOrderService {
                 .orElseThrow(() -> new BusinessException(EXECUTION_NOT_FOUND));
     }
 
+    public Optional<Execution> pending(MemberIdentity user, String account) {
+        accounts.requireOwner(user.memberId(), account);
+        return store().pending(user.memberId(), account);
+    }
+
     private Optional<Execution> prior(MemberIdentity user, String account, String id) {
         accounts.requireOwner(user.memberId(), account);
         return store().find(user.memberId(), account, id);
@@ -64,17 +71,19 @@ public class PaperOrderService {
         var id = OrderService.uuid(draftId);
         // 초안 자체가 멱등 키다. 재요청은 만료 이후에도 본인 실행 기록만 반환한다.
         var previous = prior(user, account, id);
-        if (previous.isPresent()) return previous.get();
+        if (previous.isPresent()) return replay(previous.get());
         var draft = drafts.get(member, account, id);
         verifier(user).verify(member, user.sessionId(), action(draft), ceremonyId, credential);
         var now = clock.instant();
         if (!now.isBefore(draft.expiresAt())) throw new BusinessException(DRAFT_EXPIRED);
         var storage = store();
         if (!storage.claim(member, account, id, now)) {
-            return storage.find(member, account, id).orElseThrow(() -> new BusinessException(ACCOUNT_BUSY));
+            return replay(storage.find(member, account, id).orElseThrow(() -> new BusinessException(ACCOUNT_BUSY)));
         }
 
         // 전송 전 선점이 커밋된다. 결과 저장 실패도 자동 재전송의 근거가 되지 않는다.
+
+        var results = new ExecutionResults(storage, clock);
         PaperReceipt receipt;
         try {
             receipt = accounts.submitPaper(
@@ -86,13 +95,27 @@ public class PaperOrderService {
                     draft.quantity(),
                     draft.expiresAt());
         } catch (BusinessException beforeDispatch) {
-            // 증권사 어댑터는 전송 전 확정된 검증 실패만 업무 예외로 던진다.
-            storage.finish(member, account, id, "REJECTED", null, clock.instant());
-            throw beforeDispatch;
+            // 어댑터의 전송 전 거절만 코드로 보관한다. 외부 메시지는 저장하지 않는다.
+            if (Arrays.stream(AccountError.values())
+                    .anyMatch(error -> error.code().equals(beforeDispatch.code()))) {
+                return replay(results.save(member, account, id, "REJECTED", null, beforeDispatch.code()));
+            }
+            return results.save(member, account, id, "UNKNOWN", null, null);
         } catch (RuntimeException uncertain) {
-            return storage.finish(member, account, id, "UNKNOWN", null, clock.instant());
+            return results.save(member, account, id, "UNKNOWN", null, null);
         }
-        return storage.finish(member, account, id, receipt.status(), receipt.orderNumber(), clock.instant());
+        if (receipt == null) return results.save(member, account, id, "UNKNOWN", null, null);
+        return results.save(member, account, id, receipt.status(), receipt.orderNumber(), null);
+    }
+
+    // 결과 조회는 기록을 그대로 보여 주고, 제출 재시도는 최초의 업무 오류도 동일하게 반환한다.
+    private static Execution replay(Execution row) {
+        if (row.failureCode() == null) return row;
+        var reason = Arrays.stream(AccountError.values())
+                .filter(e -> e.code().equals(row.failureCode()))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(RESULT_UNCONFIRMED));
+        throw new BusinessException(reason);
     }
 
     private ExecutionStore store() {
