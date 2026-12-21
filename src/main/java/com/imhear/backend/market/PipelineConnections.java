@@ -1,5 +1,6 @@
 package com.imhear.backend.market;
 
+import com.imhear.backend.domain.market.repository.DailyBarRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -9,7 +10,12 @@ import org.springframework.context.annotation.Configuration;
 @ConditionalOnProperty(name = "market.pipeline.enabled", havingValue = "true")
 class PipelineConnections {
     @Bean
-    PipelineStore connectedPipeline(
+    DailyBarRepository dailyBarRepository(RedisMysqlPipelineStore store) {
+        return store.dailyBarRepository();
+    }
+
+    @Bean
+    RedisMysqlPipelineStore connectedPipeline(
             @Value("${market.pipeline.db-url}") String dbUrl,
             @Value("${market.pipeline.db-user}") String dbUser,
             @Value("${market.pipeline.db-password}") String dbPassword,
