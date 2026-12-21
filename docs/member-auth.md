@@ -1,6 +1,6 @@
 # 회원 JWT·Refresh 토큰 관리 및 이전 비밀번호 API (#31)
 
-현재 기본 가입·로그인·복구는 [이메일·비밀번호와 선택 간편인증 계약](passkey-auth.md)이다. 이 문서의 JWT·Refresh 계약은 공통으로 사용한다. 아래 비밀번호/인증 코드 API는 호환 모드 전용이며 기본 비활성이다. 카카오 #32·구글 #33은 별도 작업이다.
+현재 가입·로그인·복구는 [패스키 로그인과 이메일 인증 계약](passkey-auth.md)을 따른다. 두 로그인 방식에 이 문서의 JWT·Refresh 계약을 공통으로 적용한다. 아래 비밀번호/인증 코드 API는 호환 모드 전용이며 기본 비활성이다.
 
 ## 구현과 경계
 
@@ -9,7 +9,7 @@
 - JWT를 검증한 뒤 Redis의 로그인 연결도 확인한다. 완전한 무상태 방식은 아니며 로그아웃·재사용 탐지의 즉시 폐기를 위해 요청당 Redis 확인을 의도적으로 수행한다.
 - MySQL은 회원·이메일 자격증명·이메일 인증, Redis는 토큰 회전·폐기·시도 제한을 담당한다. 기존 DATA MySQL·PostgreSQL과 계정/마이그레이션을 공유하지 않는다.
 - Controller → Service → Repository 계층, 기존 BusinessException·ApiProblemCatalog·ProblemDetail 계약을 재사용한다.
-- 패스키 프런트·갱신·이메일 확인·복구는 #34/#42에서 구현한다. 소셜로그인·증권계좌 권한은 별도다. 회원 로그인으로 키움 계좌·주문 권한이 생기지 않는다.
+- 패스키와 이메일·비밀번호 모두 회원 로그인만으로 키움 계좌·주문 권한이 생기지 않는다.
 
 ## TTL와 설정
 
@@ -43,7 +43,7 @@ Refresh 요청마다 Lua 한 번으로 현재 해시 비교 → 이전 해시 �
 
 RS256만 허용한다. 공개/개인 RSA 키는 최소 3072비트이며 서로 일치해야 한다. 발급 키 kid와 공개 JWKS의 kid를 검사한다. 공개 JWKS에 개인키가 있거나 중복/알 수 없는 kid·알고리즘·키 크기이면 기동을 실패시킨다.
 
-서명과 함께 typ=at+jwt, iss, 단일 aud, sub/sid/jti UUID, iat, nbf, exp, access TTL 상한을 검사한다. 시각 검증은 주입 Clock과 Spring validator로 일원화하며 기본 허용 오차는 0초다. 운영 서버는 시간 동기화가 필요하다. 토큰의 jku/x5u를 따라 외부 키를 가져오지 않고 설정된 공개 키만 사용한다. Google ID Token·Refresh Token·다른 서비스 JWT를 우리 API 인증으로 받지 않는다.
+서명과 함께 typ=at+jwt, iss, 단일 aud, sub/sid/jti UUID, iat, nbf, exp, access TTL 상한을 검사한다. 시각 검증은 주입 Clock과 Spring validator로 일원화하며 기본 허용 오차는 0초다. 운영 서버는 시간 동기화가 필요하다. 토큰의 jku/x5u를 따라 외부 키를 가져오지 않고 설정된 공개 키만 사용한다. 외부 ID 토큰·Refresh Token·다른 서비스 JWT를 우리 API 인증으로 받지 않는다.
 
 MEMBER_JWT_ISSUER, MEMBER_JWT_AUDIENCE, MEMBER_JWT_KEY_ID, MEMBER_JWT_PRIVATE_KEY_FILE, MEMBER_JWT_PUBLIC_JWKS_FILE을 배포 환경에서 주입한다. 개인키는 읽기 제한된 secret 파일로 제공하고 앱이 자동 생성하지 않는다.
 
