@@ -1,5 +1,6 @@
 package com.imhear.backend.market;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -47,7 +48,8 @@ class MarketPerformanceTests {
                 store,
                 new MarketSettings("live-paper", 30, false),
                 Clock.fixed(start.plusSeconds(10), ZoneOffset.UTC),
-                JsonMapper.builder().build());
+                JsonMapper.builder().build(),
+                new SimpleMeterRegistry());
         for (int round = 0; round < 3; round++) {
             measure("kis-quote", 2000, 10000, () -> service.quote("005930"));
             measure("kis-1440-bars", 30, 100, () -> service.bars("005930", start, start.plusSeconds(86400), 5));

@@ -26,7 +26,8 @@ class QuoteStreamSnapshotTests {
         when(store.cachedQuote(dataset, "005930")).thenReturn(Optional.of(raw.replace("70000", "60000")));
         when(store.persistedQuote(dataset, "005930")).thenReturn(Optional.of(raw));
         var mapper = JsonMapper.builder().build();
-        var market = new MarketService(store, new MarketSettings(dataset, 30, true), Clock.systemUTC(), mapper);
+        var market = new MarketService(
+                store, new MarketSettings(dataset, 30, true), Clock.systemUTC(), mapper, new SimpleMeterRegistry());
         var hub = new QuoteStreamHub(2, 4);
         try (var service = new QuoteStreamService(
                 hub,

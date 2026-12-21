@@ -1,24 +1,29 @@
 package com.imhear.backend;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.imhear.backend.domain.market.domain.PreviousClose;
 import com.imhear.backend.market.PipelineStore;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -27,6 +32,9 @@ import org.springframework.test.web.servlet.MockMvc;
 class MarketQuoteContractTests {
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    MeterRegistry metrics;
 
     @MockitoBean
     PipelineStore store;
@@ -96,6 +104,45 @@ class MarketQuoteContractTests {
         verify(store).previousClose(anyString(), anyString(), any());
         if (path.equals("snapshot")) verify(store, never()).cachedQuote(any(), any());
         if (path.equals("cache")) verify(store, never()).persistedQuote(any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "cache,AVAILABLE",
+        "cache,UNAVAILABLE",
+        "snapshot,AVAILABLE",
+        "snapshot,UNAVAILABLE",
+        "mysql,MISSING",
+        "mysql,INVALID"
+    })
+    void rechecksFreshnessAfterSlowCloseLookup(String path, String outcome) throws Exception {
+        var tick = Instant.parse("2026-12-03T00:00:00Z");
+        var time = new AtomicReference<>(tick.plusSeconds(29));
+        when(clock.instant()).thenAnswer(call -> time.get());
+        var data = Optional.of(quote("005930", tick.toString()));
+        if (path.equals("cache")) {
+            when(store.cachedQuote(any(), any())).thenReturn(data);
+        } else {
+            when(store.persistedQuote(any(), any())).thenReturn(data);
+        }
+        var day = LocalDate.parse("2026-12-03");
+        when(store.previousClose("live-paper", "005930", day)).thenAnswer(call -> {
+            time.set(tick.plusSeconds(31));
+            if (outcome.equals("UNAVAILABLE")) throw new QueryTimeoutException("timeout");
+            if (outcome.equals("MISSING")) return Optional.empty();
+            var prior = outcome.equals("INVALID") ? day : day.minusDays(1);
+            return Optional.of(new PreviousClose("live-paper", "005930", day, prior, new BigDecimal("123450")));
+        });
+        var failures = metrics.counter("market.previous.close.failures");
+        double before = failures.count();
+        mvc.perform(get("/api/v1/quotes/005930" + (path.equals("snapshot") ? "/snapshot" : "")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("price").value("123456"))
+                .andExpect(jsonPath("asOf").value(tick.toString()))
+                .andExpect(jsonPath("status").value("stale"))
+                .andExpect(jsonPath("previousCloseStatus").value(outcome));
+        verify(store).previousClose(any(), any(), any());
+        assertEquals(before + (outcome.equals("UNAVAILABLE") ? 1 : 0), failures.count());
     }
 
     @Test

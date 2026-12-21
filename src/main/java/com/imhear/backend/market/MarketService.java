@@ -1,7 +1,9 @@
 package com.imhear.backend.market;
 
-import com.imhear.backend.market.MarketData.PreviousCloseStatus;
-import com.imhear.backend.market.MarketData.QuoteChange;
+import com.imhear.backend.domain.market.dto.PreviousCloseStatus;
+import com.imhear.backend.domain.market.dto.QuoteChange;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -33,12 +35,15 @@ public class MarketService {
     private final MarketSettings settings;
     private final Clock clock;
     private final JsonMapper json;
+    private final Counter previousCloseFailures;
 
-    public MarketService(PipelineStore store, MarketSettings settings, Clock clock, JsonMapper json) {
+    public MarketService(
+            PipelineStore store, MarketSettings settings, Clock clock, JsonMapper json, MeterRegistry metrics) {
         this.store = store;
         this.settings = settings;
         this.clock = clock;
         this.json = json;
+        this.previousCloseFailures = metrics.counter("market.previous.close.failures");
     }
 
     public MarketData.Quote quote(String symbol) {
@@ -52,29 +57,35 @@ public class MarketService {
 
     private MarketData.Quote withPreviousClose(MarketData.Quote quote) {
         if (quote.asOf() == null || quote.sample() || quote.status().equals("future")) {
-            return quote.withChange(QuoteChange.absent(PreviousCloseStatus.NOT_APPLICABLE));
+            return quote.withChange(QuoteChange.absent(PreviousCloseStatus.NOT_APPLICABLE), quote.status());
         }
+        var change = lookupChange(quote);
+        return quote.withChange(change, quoteStatus(quote.asOf(), quote.sample()));
+    }
+
+    private QuoteChange lookupChange(MarketData.Quote quote) {
         var day = quote.asOf().atZone(KRX_ZONE).toLocalDate();
         // Resolve only the selected tick, never both stale cache and DB candidates.
         try {
             var reference = store.previousClose(quote.dataset(), quote.symbol(), day);
             if (reference.isEmpty()) {
-                return quote.withChange(QuoteChange.absent(PreviousCloseStatus.MISSING));
+                return QuoteChange.absent(PreviousCloseStatus.MISSING);
             }
             var close = reference.get();
             if (!close.validFor(quote.dataset(), quote.symbol(), day)) {
-                return quote.withChange(QuoteChange.absent(PreviousCloseStatus.INVALID));
+                return QuoteChange.absent(PreviousCloseStatus.INVALID);
             }
             var change = close.compare(new BigDecimal(quote.price()));
-            return quote.withChange(new QuoteChange(
+            return new QuoteChange(
                     close.price().toPlainString(),
                     close.referenceDate(),
                     change.amount().toPlainString(),
                     change.rate().toPlainString(),
                     change.direction(),
-                    PreviousCloseStatus.AVAILABLE));
+                    PreviousCloseStatus.AVAILABLE);
         } catch (DataAccessException failure) {
-            return quote.withChange(QuoteChange.absent(PreviousCloseStatus.UNAVAILABLE));
+            previousCloseFailures.increment();
+            return QuoteChange.absent(PreviousCloseStatus.UNAVAILABLE);
         }
     }
 

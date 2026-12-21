@@ -21,6 +21,8 @@ springdoc 3.0.3을 사용한다([공식 호환표](https://springdoc.org/#what-i
 ## 직전 거래일 대비 변화
 
 일반 현재가와 `/snapshot` 모두 최종 선택한 Tick의 `asOf`를 한국 시간으로 변환한다.
+종가 조회가 끝나면 성공 여부와 관계없이 원래 체결 시각과 유효 시간으로 현재가의 신선도를 다시 판정한다.
+조회 중 유효 시간을 넘긴 경우 가격과 `asOf`는 유지하고 `status`는 `stale`로 반환한다.
 stale도 해당 시세의 날짜를 쓴다. DATA가 `processing_reference`에 등록한
 `(dataset, symbol, business_date)` 한 건만 조회한다. 주말·휴일을 건너뛴 직전 거래일은
 DATA가 등록하는 `reference_date`를 따른다. BE는 기준일이 시세일보다 앞서는지 검사하며
@@ -41,9 +43,18 @@ DATA가 등록하는 `reference_date`를 따른다. BE는 기준일이 시세일
 - MISSING — 신규 상장 등으로 일치하는 등록 내역이 없음
 - INVALID — 종목·데이터셋·시세일 불일치, 당일·미래 기준일 또는 유효하지 않은 종가
 - UNAVAILABLE — 종가 DB 조회 실패. 테이블과 SELECT 권한도 확인한다.
+  Micrometer 카운터 `market.previous.close.failures`는 이 실패만 건별로 집계한다. 미등록(MISSING)은 제외한다.
 - NOT_APPLICABLE — sample, future 또는 시세 시각이 없는 REST 보완값. 종가 조회를 생략한다.
 
 ### #43 검증 기록
+
+리뷰 반영 전후에 JDK 21에서 `./mvnw -Dmarket.benchmark=true -Dtest=MarketPerformanceTests test`로
+단일 스레드의 현재가 조회를 비교했다. 고정 시계와 메모리 저장소(종가 미등록)를 사용해
+회차별 2,000회 예열 후 10,000건씩 3회 측정했다. p95는 8c86740에서 0.027/0.005/0.005 ms,
+신선도 재판정 적용 후 0.017/0.009/0.003 ms였다. 회차별 편차가 있어 속도 개선으로 해석하지 않는다.
+HTTP와 실제 저장소 지연은 이 측정에서 제외했다. 추가 종가 조회가 없는지는 HTTP 계약 테스트에서 검증한다.
+
+#### 최초 종가 기능 추가 시 측정 결과
 
 비교 가능한 시세에 한해 Redis 적중 시에도 MySQL 조회가 1회 추가된다.
 DB 대체 조회와 스냅샷은 Tick 1회와 종가 1회다. MySQL 8.4 EXPLAIN 결과는 PRIMARY, const, rows=1이다.
