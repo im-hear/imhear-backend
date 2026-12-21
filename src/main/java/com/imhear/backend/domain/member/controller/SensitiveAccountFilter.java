@@ -9,6 +9,7 @@ import jakarta.servlet.http.*;
 import java.io.IOException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
@@ -20,6 +21,9 @@ public final class SensitiveAccountFilter extends OncePerRequestFilter {
     private static final OrRequestMatcher PROTECTED_PATHS = new OrRequestMatcher(
             PathPatternRequestMatcher.pathPattern("/api/v1/accounts/**"),
             PathPatternRequestMatcher.pathPattern("/api/v1/orders/**"));
+    // 초안 저장은 자산을 예약하거나 주문을 전송하지 않는다. 승인·제출 등 다른 쓰기는 계속 차단한다.
+    private static final PathPatternRequestMatcher CREATE_DRAFT =
+            PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/api/v1/accounts/{accountId}/order-drafts");
     private final ObjectProvider<EmailPasswordService> members;
     private final SecurityProblemWriter errors;
 
@@ -68,8 +72,10 @@ public final class SensitiveAccountFilter extends OncePerRequestFilter {
                     response);
             return;
         }
-        // 주문/계좌 변경의 행위 결합 재인증은 후속 기능이다. 등록 여부만으로 쓰기 권한을 열지 않는다.
-        if (!request.getMethod().equals("GET") && !request.getMethod().equals("HEAD")) {
+
+        if (!request.getMethod().equals("GET")
+                && !request.getMethod().equals("HEAD")
+                && !CREATE_DRAFT.matches(request)) {
             errors.write(MemberApiError.PASSKEY_REAUTHENTICATION_REQUIRED, null, request, response);
             return;
         }

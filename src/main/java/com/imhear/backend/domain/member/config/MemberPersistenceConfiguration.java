@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 @EnableConfigurationProperties(MemberSettings.class)
 @EnableTransactionManagement
 @EnableJpaRepositories(
-        basePackages = "com.imhear.backend.domain.member.repository",
+        basePackages = {"com.imhear.backend.domain.member.repository", "com.imhear.backend.domain.order.repository"},
         entityManagerFactoryRef = "memberEntityManagerFactory",
         transactionManagerRef = "memberTransactionManager")
 public class MemberPersistenceConfiguration {
@@ -56,7 +56,7 @@ public class MemberPersistenceConfiguration {
             @Qualifier("memberDataSource") HikariDataSource source) {
         var factory = new LocalContainerEntityManagerFactoryBean();
         factory.setDataSource(source);
-        factory.setPackagesToScan("com.imhear.backend.domain.member.domain");
+        factory.setPackagesToScan("com.imhear.backend.domain.member.domain", "com.imhear.backend.domain.order.domain");
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
         factory.setPersistenceUnitName("member");
         factory.setJpaPropertyMap(Map.of(

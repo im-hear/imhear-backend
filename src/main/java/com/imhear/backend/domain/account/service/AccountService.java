@@ -45,6 +45,15 @@ public class AccountService {
         return new AccountHoldings(account.summary(), clock.instant(), holdings);
     }
 
+    public void requireOwner(String memberId, String accountId) {
+        authorized(memberId, accountId);
+    }
+
+    public TradingLimits tradingLimits(
+            String memberId, String accountId, String symbol, boolean buy, String limitPrice) {
+        return authorized(memberId, accountId).reader().limits(symbol, buy, limitPrice);
+    }
+
     private Optional<Connection> connection(String memberId) {
         if (byMember.isEmpty()) throw new BusinessException(AccountError.DISABLED);
         return Optional.ofNullable(byMember.get(memberId));

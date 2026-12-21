@@ -3,7 +3,7 @@
 ## 키움 모의계좌 조회
 
 회원 로그인과 패스키 등록을 마친 뒤 [회원별 모의계좌 연결 및 조회](docs/kiwoom-accounts.md)에 따라
-서버 전용 연결 파일을 지정합니다. 기본값은 비활성입니다. 계좌 목록·예수금·자산평가금액·보유 종목만 조회하며 주문은 전송하지 않습니다.
+서버 전용 연결 파일을 지정합니다. 기본값은 비활성입니다. 계좌 목록·예수금·자산평가금액·보유 종목 조회와 [주문 한도 확인·초안 생성](docs/order-drafts.md)을 지원합니다. 주문은 전송하지 않습니다.
 
 Java 21 LTS·Spring Boot 4.0.10·Maven Wrapper 기반 백엔드입니다.
 파이프라인의 현재가·분봉·[일봉·주봉·월봉](docs/period-charts.md)과 PostgreSQL 종목 뉴스·공시 조회 API, Swagger UI와 Actuator health를 제공합니다.

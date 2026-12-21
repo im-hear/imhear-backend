@@ -27,9 +27,9 @@ SensitiveAccountFilter는 Bearer 검증 후 /api/v1/accounts 및 /api/v1/orders 
 미등록은 403 PASSKEY_REQUIRED다. 사용자 입력의 registered 플래그·로컬 설정을 신뢰하지 않는다.
 등록 뒤 조회를 통과해도 실제 자원 소유권·공유 계좌 허용 사용자 검증은 각 API에서 별도로 해야 한다.
 
-계좌 변경·주문 쓰기는 작업 내용과 연결된 재인증이 아직 후속이므로 현재 403 PASSKEY_REAUTHENTICATION_REQUIRED로 차단한다.
+[모의 주문 초안 생성](order-drafts.md)은 본인 계좌에서만 허용한다. 그 외 계좌 변경·주문 쓰기는 작업 내용과 연결된 재인증이 아직 후속이므로 현재 403 PASSKEY_REAUTHENTICATION_REQUIRED로 차단한다.
 이 필터를 통과했다고 주문을 체결하지 않는다. 후속 승인은 사용자/작업 ID/종목/수량/가격/버전/만료와 연결된 일회 WebAuthn 증거를 검증한 뒤 열어야 한다.
-현재 실제 계좌 조회·주문 API 구현 완료를 뜻하지 않는다. 예정 API는 위 경로와 경계를 따른다.
+[모의계좌 조회](kiwoom-accounts.md)와 초안 생성은 자산을 예약하거나 주문을 전송하지 않는다.
 
 ## API
 
