@@ -70,6 +70,7 @@ public final class MarketData {
             long volume,
             String revision,
             int observedMinutes,
+            String gapBefore,
             String source,
             String status,
             String coverage) {}

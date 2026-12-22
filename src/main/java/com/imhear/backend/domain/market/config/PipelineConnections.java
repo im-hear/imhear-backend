@@ -25,8 +25,18 @@ class PipelineConnections {
             @Value("${market.pipeline.redis-user}") String redisUser,
             @Value("${market.pipeline.redis-password}") String redisPassword,
             @Value("${market.pipeline.redis-database}") int redisDatabase,
-            @Value("${market.pipeline.rest-fallback-enabled:false}") boolean restFallback) {
+            @Value("${market.pipeline.rest-fallback-enabled:false}") boolean restFallback,
+            @Value("${market.pipeline.minute-history-enabled:false}") boolean minuteHistory) {
         return new RedisMysqlPipelineStore(
-                dbUrl, dbUser, dbPassword, redisHost, redisPort, redisUser, redisPassword, redisDatabase, restFallback);
+                dbUrl,
+                dbUser,
+                dbPassword,
+                redisHost,
+                redisPort,
+                redisUser,
+                redisPassword,
+                redisDatabase,
+                restFallback,
+                minuteHistory);
     }
 }
