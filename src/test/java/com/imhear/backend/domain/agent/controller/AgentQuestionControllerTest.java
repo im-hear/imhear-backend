@@ -149,6 +149,67 @@ class AgentQuestionControllerTest {
         assertEquals("AGENT_UNAVAILABLE", failure.code());
     }
 
+    @Test
+    void projectsGuideMessageWithoutActionFields() throws Exception {
+        var result = navigationResponse(
+                """
+                {"route":{"intent":"GUIDE","message":" 설정에서 보안을 선택하세요. ","symbol":null,
+                          "destination":null,"url":"https://example.invalid","action":"ORDER_DRAFT"},
+                 "decision":{"action":"ignored"}}
+                """);
+        var route = result.path("route");
+        assertEquals(1, result.size());
+        assertEquals(2, route.size());
+        assertEquals("GUIDE", route.path("intent").asString());
+        assertEquals("설정에서 보안을 선택하세요.", route.path("message").asString());
+        assertEquals(
+                1000,
+                navigationResponse("""
+                {"route":{"intent":"GUIDE","message":"%s"}}
+                """
+                                .formatted("가".repeat(1000)))
+                        .path("route")
+                        .path("message")
+                        .asString()
+                        .length());
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                """
+        {"intent":"GUIDE"}
+        """,
+                """
+        {"intent":"GUIDE","message":"  "}
+        """,
+                """
+        {"intent":"GUIDE","message":123}
+        """,
+                """
+        {"intent":"GUIDE","message":"도움말","symbol":"005930"}
+        """,
+                """
+        {"intent":"GUIDE","message":"도움말","destination":"SETTINGS"}
+        """
+            })
+    void rejectsInvalidGuideContract(String route) {
+        var failure = assertThrows(BusinessException.class, () -> navigationResponse("{\"route\":" + route + "}"));
+        assertEquals("AGENT_UNAVAILABLE", failure.code());
+    }
+
+    @Test
+    void rejectsGuideMessageOverLimit() {
+        var failure = assertThrows(
+                BusinessException.class,
+                () -> navigationResponse(
+                        """
+                {"route":{"intent":"GUIDE","message":"%s"}}
+                """
+                                .formatted("가".repeat(1001))));
+        assertEquals("AGENT_UNAVAILABLE", failure.code());
+    }
+
     private static JsonNode navigationResponse(String body) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/internal/v1/questions", exchange -> {

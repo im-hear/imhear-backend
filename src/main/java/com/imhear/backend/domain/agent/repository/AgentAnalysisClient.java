@@ -15,9 +15,10 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 public class AgentAnalysisClient {
     private static final int LIMIT = 256 * 1024;
+    private static final int GUIDE_MESSAGE_LIMIT = 1000;
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Set<String> INTENTS =
-            Set.of("MARKET", "NEWS", "ANALYSIS", "DECISION", "ORDER_DRAFT", "ANALYZED_DRAFT", "NAVIGATE");
+            Set.of("MARKET", "NEWS", "ANALYSIS", "DECISION", "ORDER_DRAFT", "ANALYZED_DRAFT", "NAVIGATE", "GUIDE");
 
     private enum Destination {
         HOME,
@@ -96,6 +97,7 @@ public class AgentAnalysisClient {
         var route = value.path("route");
         if (!route.isObject()) throw unavailable(null);
         var intent = route.path("intent");
+        if (intent.isString() && "GUIDE".equals(intent.asString())) return projectGuide(route);
         var symbol = route.path("symbol");
         boolean navigation = intent.isString() && "NAVIGATE".equals(intent.asString());
         boolean symbolAbsent = symbol.isNull() || (navigation && symbol.isMissingNode());
@@ -133,6 +135,20 @@ public class AgentAnalysisClient {
             var item = value.get(field);
             if (item != null) projection.set(field, item);
         }
+        return projection;
+    }
+
+    private static JsonNode projectGuide(JsonNode route) {
+        for (String field : Set.of("symbol", "destination")) {
+            var value = route.get(field);
+            if (value != null && !value.isNull()) throw unavailable(null);
+        }
+        var message = route.path("message");
+        if (!message.isString()) throw unavailable(null);
+        String content = message.asString();
+        if (content.length() > GUIDE_MESSAGE_LIMIT || content.isBlank()) throw unavailable(null);
+        var projection = JSON.createObjectNode();
+        projection.putObject("route").put("intent", "GUIDE").put("message", content.strip());
         return projection;
     }
 
