@@ -12,3 +12,10 @@ FastAPI는 외부 프록시에서 공개하지 않는다.
 FastAPI 결과는 분석과 주문 화면 이동에 사용한다. 계좌 조회, 초안 생성,
 패스키 승인, 주문 제출은 기존 Spring API에서 처리한다.
 게이트웨이는 외부 오류 본문을 그대로 전달하지 않고 `AGENT_UNAVAILABLE`로 응답한다.
+
+화면 이동은 `route.intent=NAVIGATE`와 열거형 `route.destination`으로 전달한다.
+`HOME`, `SEARCH`, `WATCHLIST`, `STOCK`, `ASSETS`, `ORDERS`, `NEWS`,
+`DISCLOSURES`, `NOTIFICATIONS`, `PROFILE`, `SETTINGS`, `SECURITY`, `LOGIN`,
+`SIGNUP`, `RECOVER`만 지원한다. `STOCK`은 6자리 `symbol`이 필수이고,
+`NEWS`와 `DISCLOSURES`는 선택이다. 다른 목적지에는 종목을 전달하지 않는다.
+브라우저는 목적지를 앱의 고정 경로에 연결한다. 공급자가 보낸 URL이나 경로 문자열은 전달하지 않는다.

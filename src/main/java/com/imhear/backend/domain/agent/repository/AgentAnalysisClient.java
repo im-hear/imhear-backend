@@ -17,7 +17,26 @@ public class AgentAnalysisClient {
     private static final int LIMIT = 256 * 1024;
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Set<String> INTENTS =
-            Set.of("MARKET", "NEWS", "ANALYSIS", "DECISION", "ORDER_DRAFT", "ANALYZED_DRAFT");
+            Set.of("MARKET", "NEWS", "ANALYSIS", "DECISION", "ORDER_DRAFT", "ANALYZED_DRAFT", "NAVIGATE");
+
+    private enum Destination {
+        HOME,
+        SEARCH,
+        WATCHLIST,
+        STOCK,
+        ASSETS,
+        ORDERS,
+        NEWS,
+        DISCLOSURES,
+        NOTIFICATIONS,
+        PROFILE,
+        SETTINGS,
+        SECURITY,
+        LOGIN,
+        SIGNUP,
+        RECOVER
+    }
+
     private final URI endpoint;
     private final String token;
 
@@ -78,10 +97,12 @@ public class AgentAnalysisClient {
         if (!route.isObject()) throw unavailable(null);
         var intent = route.path("intent");
         var symbol = route.path("symbol");
+        boolean navigation = intent.isString() && "NAVIGATE".equals(intent.asString());
+        boolean symbolAbsent = symbol.isNull() || (navigation && symbol.isMissingNode());
         if ((!intent.isNull() && !(intent.isString() && INTENTS.contains(intent.asString())))
-                || (!symbol.isNull() && !(symbol.isString() && symbol.asString().matches("[0-9]{6}")))
+                || (!symbolAbsent && !(symbol.isString() && symbol.asString().matches("[0-9]{6}")))
                 || (question.symbol() != null
-                        && !symbol.isNull()
+                        && !symbolAbsent
                         && !question.symbol().equals(symbol.asString()))) {
             throw unavailable(null);
         }
@@ -90,6 +111,23 @@ public class AgentAnalysisClient {
         for (String field : Set.of("intent", "symbol", "message")) {
             var item = route.get(field);
             if (item != null && (item.isNull() || item.isString())) safeRoute.set(field, item);
+        }
+        if (navigation) {
+            var target = route.path("destination");
+            if (!target.isString()) throw unavailable(null);
+            Destination destination;
+            try {
+                destination = Destination.valueOf(target.asString());
+            } catch (IllegalArgumentException ex) {
+                throw unavailable(null);
+            }
+            if (destination == Destination.STOCK
+                    ? symbolAbsent
+                    : !symbolAbsent && destination != Destination.NEWS && destination != Destination.DISCLOSURES) {
+                throw unavailable(null);
+            }
+            safeRoute.put("destination", destination.name());
+            return projection;
         }
         for (String field : Set.of("runId", "market", "news", "decision")) {
             var item = value.get(field);

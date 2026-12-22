@@ -14,6 +14,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
 
 class AgentQuestionControllerTest {
     @Test
@@ -78,5 +81,90 @@ class AgentQuestionControllerTest {
                         {"query":"현재가","accountId":"unexpected"}
                         """,
                         AgentQuestion.class));
+    }
+
+    @Test
+    void projectsOnlyValidatedNavigationFields() throws Exception {
+        var result = navigationResponse(
+                """
+                {"route":{"intent":"NAVIGATE","destination":"STOCK","symbol":"005930",
+                          "url":"https://example.invalid","path":"/external"},
+                 "decision":{"action":"ignored"}}
+                """);
+        assertEquals("STOCK", result.path("route").path("destination").asString());
+        assertEquals("005930", result.path("route").path("symbol").asString());
+        assertFalse(result.path("route").has("url"));
+        assertFalse(result.path("route").has("path"));
+        assertFalse(result.has("decision"));
+        assertEquals(
+                "HOME",
+                navigationResponse(
+                                """
+                {"route":{"intent":"NAVIGATE","destination":"HOME"}}
+                """)
+                        .path("route")
+                        .path("destination")
+                        .asString());
+        assertEquals(
+                "005930",
+                navigationResponse(
+                                """
+                {"route":{"intent":"NAVIGATE","destination":"NEWS","symbol":"005930"}}
+                """)
+                        .path("route")
+                        .path("symbol")
+                        .asString());
+        assertFalse(navigationResponse(
+                        """
+                {"route":{"intent":"MARKET","destination":"HOME","symbol":"005930"}}
+                """)
+                .path("route")
+                .has("destination"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                """
+        {"intent":"NAVIGATE","destination":"https://example.invalid"}
+        """,
+                """
+        {"intent":"NAVIGATE","destination":123}
+        """,
+                """
+        {"intent":"NAVIGATE"}
+        """,
+                """
+        {"intent":"NAVIGATE","destination":"STOCK"}
+        """,
+                """
+        {"intent":"NAVIGATE","destination":"STOCK","symbol":"00593"}
+        """,
+                """
+        {"intent":"NAVIGATE","destination":"SETTINGS","symbol":"005930"}
+        """
+            })
+    void rejectsInvalidNavigationContract(String route) {
+        var failure = assertThrows(BusinessException.class, () -> navigationResponse("{\"route\":" + route + "}"));
+        assertEquals("AGENT_UNAVAILABLE", failure.code());
+    }
+
+    private static JsonNode navigationResponse(String body) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/v1/questions", exchange -> {
+            byte[] response = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(response);
+            }
+        });
+        server.start();
+        try {
+            return new AgentAnalysisClient(
+                            "http://127.0.0.1:" + server.getAddress().getPort(), "test")
+                    .analyze(new AgentQuestion("화면 열어줘", null));
+        } finally {
+            server.stop(0);
+        }
     }
 }
