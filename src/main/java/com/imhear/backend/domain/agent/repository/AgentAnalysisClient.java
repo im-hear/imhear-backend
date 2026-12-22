@@ -5,7 +5,7 @@ import com.imhear.backend.global.error.BusinessException;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
@@ -15,9 +15,29 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 public class AgentAnalysisClient {
     private static final int LIMIT = 256 * 1024;
+    private static final int GUIDE_MESSAGE_LIMIT = 1000;
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Set<String> INTENTS =
-            Set.of("MARKET", "NEWS", "ANALYSIS", "DECISION", "ORDER_DRAFT", "ANALYZED_DRAFT");
+            Set.of("MARKET", "NEWS", "ANALYSIS", "DECISION", "ORDER_DRAFT", "ANALYZED_DRAFT", "NAVIGATE", "GUIDE");
+
+    private enum Destination {
+        HOME,
+        SEARCH,
+        WATCHLIST,
+        STOCK,
+        ASSETS,
+        ORDERS,
+        NEWS,
+        DISCLOSURES,
+        NOTIFICATIONS,
+        PROFILE,
+        SETTINGS,
+        SECURITY,
+        LOGIN,
+        SIGNUP,
+        RECOVER
+    }
+
     private final URI endpoint;
     private final String token;
 
@@ -52,9 +72,10 @@ public class AgentAnalysisClient {
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setRequestProperty("Agent-Token", token);
             connection.setDoOutput(true);
-            var payload = question.symbol() == null
-                    ? Map.of("query", question.query())
-                    : Map.of("query", question.query(), "symbol", question.symbol());
+            var payload = new LinkedHashMap<String, Object>();
+            payload.put("query", question.query());
+            if (question.symbol() != null) payload.put("symbol", question.symbol());
+            if (question.history() != null) payload.put("history", question.history());
             try (var output = connection.getOutputStream()) {
                 output.write(JSON.writeValueAsBytes(payload));
             }
@@ -77,11 +98,14 @@ public class AgentAnalysisClient {
         var route = value.path("route");
         if (!route.isObject()) throw unavailable(null);
         var intent = route.path("intent");
+        if (intent.isString() && "GUIDE".equals(intent.asString())) return projectGuide(route);
         var symbol = route.path("symbol");
+        boolean navigation = intent.isString() && "NAVIGATE".equals(intent.asString());
+        boolean symbolAbsent = symbol.isNull() || (navigation && symbol.isMissingNode());
         if ((!intent.isNull() && !(intent.isString() && INTENTS.contains(intent.asString())))
-                || (!symbol.isNull() && !(symbol.isString() && symbol.asString().matches("[0-9]{6}")))
+                || (!symbolAbsent && !(symbol.isString() && symbol.asString().matches("[0-9]{6}")))
                 || (question.symbol() != null
-                        && !symbol.isNull()
+                        && !symbolAbsent
                         && !question.symbol().equals(symbol.asString()))) {
             throw unavailable(null);
         }
@@ -91,10 +115,41 @@ public class AgentAnalysisClient {
             var item = route.get(field);
             if (item != null && (item.isNull() || item.isString())) safeRoute.set(field, item);
         }
+        if (navigation) {
+            var target = route.path("destination");
+            if (!target.isString()) throw unavailable(null);
+            Destination destination;
+            try {
+                destination = Destination.valueOf(target.asString());
+            } catch (IllegalArgumentException ex) {
+                throw unavailable(null);
+            }
+            if (destination == Destination.STOCK
+                    ? symbolAbsent
+                    : !symbolAbsent && destination != Destination.NEWS && destination != Destination.DISCLOSURES) {
+                throw unavailable(null);
+            }
+            safeRoute.put("destination", destination.name());
+            return projection;
+        }
         for (String field : Set.of("runId", "market", "news", "decision")) {
             var item = value.get(field);
             if (item != null) projection.set(field, item);
         }
+        return projection;
+    }
+
+    private static JsonNode projectGuide(JsonNode route) {
+        for (String field : Set.of("symbol", "destination")) {
+            var value = route.get(field);
+            if (value != null && !value.isNull()) throw unavailable(null);
+        }
+        var message = route.path("message");
+        if (!message.isString()) throw unavailable(null);
+        String content = message.asString();
+        if (content.length() > GUIDE_MESSAGE_LIMIT || content.isBlank()) throw unavailable(null);
+        var projection = JSON.createObjectNode();
+        projection.putObject("route").put("intent", "GUIDE").put("message", content.strip());
         return projection;
     }
 
