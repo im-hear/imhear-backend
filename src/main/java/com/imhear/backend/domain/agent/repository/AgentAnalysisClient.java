@@ -91,9 +91,16 @@ public class AgentAnalysisClient {
             var item = route.get(field);
             if (item != null && (item.isNull() || item.isString())) safeRoute.set(field, item);
         }
-        for (String field : Set.of("runId", "market", "news", "decision")) {
+        for (String field : Set.of("runId", "market", "decision")) {
             var item = value.get(field);
             if (item != null) projection.set(field, item);
+        }
+        if (intent.isString() && Set.of("NEWS", "ANALYSIS", "DECISION").contains(intent.asString())) {
+            try {
+                projection.set("news", NewsProjection.project(JSON, value));
+            } catch (IllegalArgumentException | java.time.DateTimeException ex) {
+                throw unavailable(ex);
+            }
         }
         return projection;
     }
