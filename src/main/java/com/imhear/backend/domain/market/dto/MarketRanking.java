@@ -11,5 +11,6 @@ public record MarketRanking(List<Row> rows) {
             String turnover,
             String volume,
             String marketCap,
-            Instant asOf) {}
+            Instant asOf,
+            String status) {}
 }
