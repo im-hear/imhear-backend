@@ -24,6 +24,7 @@ public final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseab
     private final LettuceConnectionFactory redisFactory;
     private final StringRedisTemplate redis;
     private final boolean restFallback;
+    private final boolean minuteHistory;
 
     public RedisMysqlPipelineStore(
             String dbUrl,
@@ -34,7 +35,9 @@ public final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseab
             String redisUser,
             String redisPassword,
             int redisDatabase,
-            boolean restFallback) {
+            boolean restFallback,
+            boolean minuteHistory) {
+        this.minuteHistory = minuteHistory;
         this.restFallback = restFallback;
         HikariConfig config = new HikariConfig();
         config.setJdbcUrl(dbUrl);
@@ -130,6 +133,31 @@ public final class RedisMysqlPipelineStore implements PipelineStore, AutoCloseab
 
     @Override
     public List<String> minuteBars(String dataset, String symbol, Instant start, Instant end) {
+        if (minuteHistory && dataset.startsWith("live-kiwoom-")) {
+            // Read one consistent snapshot. A late tick wins even after a REST repair.
+            return jdbc.query(
+                    """
+                    SELECT minute, payload FROM processing_bars
+                    WHERE dataset=? AND symbol=? AND minute>=? AND minute<?
+                    UNION ALL
+                    SELECT r.minute, r.payload FROM market_rest_bars r
+                    WHERE r.dataset=? AND r.symbol=? AND r.minute>=? AND r.minute<?
+                    AND NOT EXISTS (SELECT 1 FROM processing_bars t
+                                    WHERE t.dataset=? AND t.symbol=? AND t.minute=r.minute)
+                    ORDER BY minute LIMIT 10081
+                    """,
+                    (rs, index) -> rs.getString("payload"),
+                    dataset,
+                    symbol,
+                    Timestamp.from(start),
+                    Timestamp.from(end),
+                    dataset,
+                    symbol,
+                    Timestamp.from(start),
+                    Timestamp.from(end),
+                    dataset,
+                    symbol);
+        }
         List<String> ticks = jdbc.query(
                 "SELECT payload FROM processing_bars WHERE dataset=? AND symbol=? AND minute>=? AND minute<? ORDER BY minute LIMIT 10081",
                 (rs, index) -> rs.getString(1),
