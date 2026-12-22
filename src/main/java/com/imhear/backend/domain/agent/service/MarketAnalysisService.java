@@ -18,7 +18,7 @@ public class MarketAnalysisService {
     }
 
     public AnalysisReply analyze(AnalysisRequest request) {
-        if (!slots.tryAcquire()) throw new BusinessException(AnalysisError.AGENT_UNAVAILABLE);
+        if (!slots.tryAcquire()) throw new BusinessException(AnalysisError.MARKET_AGENT_UNAVAILABLE);
         try {
             return client.analyze(request);
         } finally {

@@ -1,0 +1,104 @@
+package com.imhear.backend.domain.agent.repository;
+
+import com.imhear.backend.domain.agent.dto.AgentQuestion;
+import com.imhear.backend.global.error.BusinessException;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Repository;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@Repository
+public class AgentAnalysisClient {
+    private static final int LIMIT = 256 * 1024;
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Set<String> INTENTS =
+            Set.of("MARKET", "NEWS", "ANALYSIS", "DECISION", "ORDER_DRAFT", "ANALYZED_DRAFT");
+    private final URI endpoint;
+    private final String token;
+
+    public AgentAnalysisClient(
+            @Value("${agent.internal-base-url:}") String baseUrl, @Value("${agent.internal-token:}") String token) {
+        this.token = token;
+        if (baseUrl.isBlank()) {
+            endpoint = null;
+            return;
+        }
+        URI root = URI.create(baseUrl);
+        if (!(("https".equals(root.getScheme()) || "http".equals(root.getScheme()))
+                && root.getHost() != null
+                && root.getUserInfo() == null
+                && root.getQuery() == null
+                && root.getFragment() == null
+                && (root.getPath().isEmpty() || root.getPath().equals("/")))) {
+            throw new IllegalArgumentException("Expected a trusted agent service origin");
+        }
+        endpoint = root.resolve("/internal/v1/questions");
+    }
+
+    public JsonNode analyze(AgentQuestion question) {
+        if (endpoint == null || token.isBlank()) throw unavailable(null);
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) endpoint.toURL().openConnection();
+            connection.setConnectTimeout(1500);
+            connection.setReadTimeout(25000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("Agent-Token", token);
+            connection.setDoOutput(true);
+            var payload = question.symbol() == null
+                    ? Map.of("query", question.query())
+                    : Map.of("query", question.query(), "symbol", question.symbol());
+            try (var output = connection.getOutputStream()) {
+                output.write(JSON.writeValueAsBytes(payload));
+            }
+            if (connection.getResponseCode() != 200) throw unavailable(null);
+            try (var input = connection.getInputStream()) {
+                byte[] bytes = input.readNBytes(LIMIT + 1);
+                if (bytes.length > LIMIT) throw unavailable(null);
+                JsonNode value = JSON.readTree(bytes);
+                return validate(value, question);
+            }
+        } catch (IOException | tools.jackson.core.JacksonException ex) {
+            throw unavailable(ex);
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private JsonNode validate(JsonNode value, AgentQuestion question) {
+        if (value == null || !value.isObject()) throw unavailable(null);
+        var route = value.path("route");
+        if (!route.isObject()) throw unavailable(null);
+        var intent = route.path("intent");
+        var symbol = route.path("symbol");
+        if ((!intent.isNull() && !(intent.isString() && INTENTS.contains(intent.asString())))
+                || (!symbol.isNull() && !(symbol.isString() && symbol.asString().matches("[0-9]{6}")))
+                || (question.symbol() != null
+                        && !symbol.isNull()
+                        && !question.symbol().equals(symbol.asString()))) {
+            throw unavailable(null);
+        }
+        var projection = JSON.createObjectNode();
+        var safeRoute = projection.putObject("route");
+        for (String field : Set.of("intent", "symbol", "message")) {
+            var item = route.get(field);
+            if (item != null && (item.isNull() || item.isString())) safeRoute.set(field, item);
+        }
+        for (String field : Set.of("runId", "market", "news", "decision")) {
+            var item = value.get(field);
+            if (item != null) projection.set(field, item);
+        }
+        return projection;
+    }
+
+    private static BusinessException unavailable(Throwable cause) {
+        return new BusinessException(() -> "AGENT_UNAVAILABLE", cause);
+    }
+}

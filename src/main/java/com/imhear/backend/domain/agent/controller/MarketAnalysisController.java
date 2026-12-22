@@ -35,7 +35,9 @@ public class MarketAnalysisController {
         return ApiProblemCatalog.of(
                 new Problem(AnalysisError.AGENT_TIMEOUT.code(), HttpStatus.GATEWAY_TIMEOUT, "시장 분석 시간이 초과됐어요."),
                 new Problem(
-                        AnalysisError.AGENT_UNAVAILABLE.code(), HttpStatus.SERVICE_UNAVAILABLE, "시장 분석을 이용할 수 없어요."),
+                        AnalysisError.MARKET_AGENT_UNAVAILABLE.code(),
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "시장 분석을 이용할 수 없어요."),
                 new Problem(
                         AnalysisError.AGENT_INVALID_RESPONSE.code(), HttpStatus.BAD_GATEWAY, "시장 분석 결과를 확인할 수 없어요."));
     }

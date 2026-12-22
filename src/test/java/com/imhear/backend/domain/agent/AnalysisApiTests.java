@@ -92,6 +92,8 @@ class AnalysisApiTests {
         status = 504;
         mvc.perform(ask("005930").with(jwt()).with(csrf())).andExpect(status().isGatewayTimeout());
         status = 500;
-        mvc.perform(ask("005930").with(jwt()).with(csrf())).andExpect(status().isServiceUnavailable());
+        mvc.perform(ask("005930").with(jwt()).with(csrf()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("MARKET_AGENT_UNAVAILABLE"));
     }
 }

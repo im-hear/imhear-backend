@@ -169,5 +169,5 @@ Release PR 병합과 직접 push 모두 대상이다. PR 검사, `develop` push,
 - AGENT_BASE_URL은 내부 Agent 서버 주소(기본 http://127.0.0.1:8000), AGENT_INTERNAL_TOKEN은 Agent와 같은 서버 전용 토큰이다. 토큰이 없으면 요청 시 503이다. 브라우저에 전달하지 않는다.
 - 종목은 005930, 000660, 035420, 005380, 035720, 373220 중 하나다. 질문은 1~500자다.
 - HTTP 200은 symbol, status, answer, horizon, sourceRef, asOf를 반환한다. SUCCESS와 PARTIAL은 차트 근거를 포함하며 INSUFFICIENT_EVIDENCE와 CLARIFY는 근거가 없다.
-- 입력 오류 400, 인증 및 CSRF 오류 401/403, 잘못된 응답 502, 사용 불가 503, 시간 초과 504. 자동 재시도 없음.
+- 입력 오류 400, 인증 및 CSRF 오류 401/403, 잘못된 응답 502, 사용 불가 503 (`MARKET_AGENT_UNAVAILABLE`), 시간 초과 504. 자동 재시도 없음.
 - 단일 인스턴스당 분석 동시 요청을 4개로 제한한다. Agent가 동일 Spring의 공개 현재가·차트 API를 다시 호출하므로 요청 처리 여유가 필요하다. 연결 3초, 요청 28초다.

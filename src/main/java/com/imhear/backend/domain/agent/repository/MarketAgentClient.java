@@ -37,7 +37,7 @@ public class MarketAgentClient {
     }
 
     public AnalysisReply analyze(AnalysisRequest input) {
-        if (token.isBlank()) throw new BusinessException(AnalysisError.AGENT_UNAVAILABLE);
+        if (token.isBlank()) throw new BusinessException(AnalysisError.MARKET_AGENT_UNAVAILABLE);
         var request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(28))
                 .header("Content-Type", "application/json")
@@ -47,7 +47,7 @@ public class MarketAgentClient {
         try {
             var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() == 504) throw new BusinessException(AnalysisError.AGENT_TIMEOUT);
-            if (response.statusCode() != 200) throw new BusinessException(AnalysisError.AGENT_UNAVAILABLE);
+            if (response.statusCode() != 200) throw new BusinessException(AnalysisError.MARKET_AGENT_UNAVAILABLE);
             var reply = mapper.readValue(response.body(), AnalysisReply.class);
             if (reply == null || !reply.matches(input.symbol()))
                 throw new BusinessException(AnalysisError.AGENT_INVALID_RESPONSE);
@@ -58,9 +58,9 @@ public class MarketAgentClient {
             throw new BusinessException(AnalysisError.AGENT_INVALID_RESPONSE);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new BusinessException(AnalysisError.AGENT_UNAVAILABLE);
+            throw new BusinessException(AnalysisError.MARKET_AGENT_UNAVAILABLE);
         } catch (IOException e) {
-            throw new BusinessException(AnalysisError.AGENT_UNAVAILABLE);
+            throw new BusinessException(AnalysisError.MARKET_AGENT_UNAVAILABLE);
         }
     }
 }
