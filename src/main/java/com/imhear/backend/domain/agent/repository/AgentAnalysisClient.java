@@ -132,9 +132,16 @@ public class AgentAnalysisClient {
             safeRoute.put("destination", destination.name());
             return projection;
         }
-        for (String field : Set.of("runId", "market", "news", "decision")) {
+        for (String field : Set.of("runId", "market", "decision")) {
             var item = value.get(field);
             if (item != null) projection.set(field, item);
+        }
+        if (intent.isString() && Set.of("NEWS", "ANALYSIS", "DECISION").contains(intent.asString())) {
+            try {
+                projection.set("news", NewsProjection.project(JSON, value));
+            } catch (IllegalArgumentException | java.time.DateTimeException ex) {
+                throw unavailable(ex);
+            }
         }
         return projection;
     }

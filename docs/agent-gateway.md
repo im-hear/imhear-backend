@@ -25,3 +25,8 @@ FastAPI 결과는 분석과 주문 화면 이동에 사용한다. 계좌 조회,
 서비스 이용 안내는 `route.intent=GUIDE`와 `route.message`로 전달한다.
 문구는 비어 있을 수 없으며 1,000 UTF-16 코드 단위를 넘을 수 없다.
 `symbol`과 `destination`은 생략하거나 `null`이어야 한다. 안내 응답에서는 의도와 문구만 공개한다.
+
+NEWS, ANALYSIS, DECISION 응답은 동일 실행·종목의 news가 필요하다. SUCCESS는
+result.claims에 문서별 출처와 일자, 버전, 링크를 포함한다. 원문·내부 오류는 중계하지 않는다.
+NO_DATA 및 INSUFFICIENT_EVIDENCE는 근거 부족으로 표시한다. 신뢰할 수 없는 링크나
+계약 위반은 AGENT_UNAVAILABLE로 처리한다. AGENT #60 배포 후 활성화한다.
