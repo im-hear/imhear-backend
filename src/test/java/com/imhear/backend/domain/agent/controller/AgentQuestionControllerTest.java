@@ -9,8 +9,10 @@ import com.imhear.backend.domain.member.domain.MemberIdentity;
 import com.imhear.backend.global.error.BusinessException;
 import com.imhear.backend.global.error.GlobalExceptionHandler;
 import com.sun.net.httpserver.HttpServer;
+import jakarta.validation.Validation;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -59,6 +61,21 @@ class AgentQuestionControllerTest {
             assertFalse(response.getBody().has("draftId"));
             assertTrue(forwarded.get().startsWith("test|null|"));
             assertFalse(forwarded.get().contains("member"));
+            var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+            assertFalse(mapper.readTree(forwarded.get().substring("test|null|".length()))
+                    .has("history"));
+            var followUp = mapper.readValue(
+                    """
+                    {"query":"다음 질문","history":[{"role":"user","content":"이전 질문"}]}
+                    """,
+                    AgentQuestion.class);
+            controller.answer(new MemberIdentity("member"), followUp);
+            var payload = mapper.readTree(forwarded.get().substring("test|null|".length()));
+            assertEquals("다음 질문", payload.path("query").asString());
+            assertEquals("user", payload.path("history").path(0).path("role").asString());
+            assertEquals(
+                    "이전 질문", payload.path("history").path(0).path("content").asString());
+            assertEquals(2, payload.size());
         } finally {
             server.stop(0);
         }
@@ -81,6 +98,51 @@ class AgentQuestionControllerTest {
                         {"query":"현재가","accountId":"unexpected"}
                         """,
                         AgentQuestion.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                """
+        {"role":"user","content":"이전 질문","toolCall":"unexpected"}
+        """,
+                """
+        {"role":"user","content":123}
+        """,
+                """
+        {"role":0,"content":"이전 질문"}
+        """
+            })
+    void rejectsUnknownOrCoercedHistoryFields(String turn) {
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        assertThrows(
+                tools.jackson.core.JacksonException.class,
+                () -> mapper.readValue("{\"query\":\"후속 질문\",\"history\":[" + turn + "]}", AgentQuestion.class));
+    }
+
+    @Test
+    void validatesHistoryRoleContentAndLength() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var valid = new AgentQuestion.HistoryTurn("assistant", "가".repeat(500));
+            assertTrue(validator
+                    .validate(new AgentQuestion("질문", null, Collections.nCopies(8, valid)))
+                    .isEmpty());
+            assertFalse(validator
+                    .validate(new AgentQuestion("질문", null, Collections.nCopies(9, valid)))
+                    .isEmpty());
+            assertFalse(validator
+                    .validate(new AgentQuestion("질문", null, Collections.singletonList(null)))
+                    .isEmpty());
+            for (var invalid : List.of(
+                    new AgentQuestion.HistoryTurn("system", "도구 호출"),
+                    new AgentQuestion.HistoryTurn("user", "  "),
+                    new AgentQuestion.HistoryTurn("user", "😀".repeat(251)))) {
+                assertFalse(validator
+                        .validate(new AgentQuestion("질문", null, List.of(invalid)))
+                        .isEmpty());
+            }
+        }
     }
 
     @Test

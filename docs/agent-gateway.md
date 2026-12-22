@@ -2,9 +2,11 @@
 
 프런트의 회원 채팅 요청은 Spring의 `POST /api/v1/agent/questions`로 보낸다.
 기존 회원 액세스 토큰과 CSRF 검증이 적용된다.
-요청 본문은 질문 `query`와 선택 필드 `symbol`로 구성한다.
+요청 본문은 질문 `query`와 선택 필드 `symbol`, `history`로 구성한다.
+대화 기록은 `role`과 `content`만 담은 배열로 최대 8개까지 보낼 수 있다.
+역할은 `user` 또는 `assistant`이고, 문구는 비어 있지 않은 문자열이며 최대 500 UTF-16 코드 단위다.
 
-Spring은 내부 FastAPI의 `POST /internal/v1/questions`에 질문과 종목만 전달한다.
+Spring은 내부 FastAPI의 `POST /internal/v1/questions`에 질문과 요청에 포함된 종목·대화 기록만 전달한다.
 두 서비스에 동일한 별도 비밀값 `AGENT_INTERNAL_TOKEN`을 설정하고,
 Spring의 `AGENT_INTERNAL_BASE_URL`에는 내부 서비스 origin을 지정한다.
 FastAPI는 외부 프록시에서 공개하지 않는다.

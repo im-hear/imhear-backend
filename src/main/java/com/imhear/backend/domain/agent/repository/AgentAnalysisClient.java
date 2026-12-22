@@ -5,7 +5,7 @@ import com.imhear.backend.global.error.BusinessException;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
@@ -72,9 +72,10 @@ public class AgentAnalysisClient {
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setRequestProperty("Agent-Token", token);
             connection.setDoOutput(true);
-            var payload = question.symbol() == null
-                    ? Map.of("query", question.query())
-                    : Map.of("query", question.query(), "symbol", question.symbol());
+            var payload = new LinkedHashMap<String, Object>();
+            payload.put("query", question.query());
+            if (question.symbol() != null) payload.put("symbol", question.symbol());
+            if (question.history() != null) payload.put("history", question.history());
             try (var output = connection.getOutputStream()) {
                 output.write(JSON.writeValueAsBytes(payload));
             }
