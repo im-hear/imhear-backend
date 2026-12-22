@@ -7,13 +7,21 @@ import com.imhear.backend.domain.agent.repository.AgentAnalysisClient;
 import com.imhear.backend.domain.agent.service.AgentQuestionService;
 import com.imhear.backend.domain.member.domain.MemberIdentity;
 import com.imhear.backend.global.error.BusinessException;
+import com.imhear.backend.global.error.GlobalExceptionHandler;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class AgentQuestionControllerTest {
+    @Test
+    void memberQuestionsAndMarketAnalysisRegisterTogether() {
+        var catalogs = List.of(AgentQuestionController.agentProblems(), MarketAnalysisController.marketAgentProblems());
+        assertDoesNotThrow(() -> new GlobalExceptionHandler(catalogs));
+    }
+
     @Test
     void authenticatedQuestionTraversesSpringAndOnlyForwardsQuestionFields() throws Exception {
         var forwarded = new AtomicReference<String>();
