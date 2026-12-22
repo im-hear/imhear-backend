@@ -1,5 +1,6 @@
-package com.imhear.backend.domain.notification.service;
+package com.imhear.backend.domain.notification.controller;
 
+import com.imhear.backend.domain.notification.service.NotificationError;
 import com.imhear.backend.global.error.ApiProblemType;
 import org.springframework.http.HttpStatus;
 
@@ -18,7 +19,7 @@ public enum Problem implements ApiProblemType {
     }
 
     public String code() {
-        return "NOTIFICATION_" + name();
+        return NotificationError.valueOf(name()).code();
     }
 
     public HttpStatus status() {

@@ -29,12 +29,12 @@ public class PushService {
     }
 
     private String validate(String endpoint) {
-        if (!WebPush.allowed(endpoint)) throw new BusinessException(Problem.INVALID::code);
+        if (!WebPush.allowed(endpoint)) throw new BusinessException(NotificationError.INVALID::code);
         return endpoint;
     }
 
     public void subscribe(String owner, String endpoint) {
-        if (push.publicKey() == null) throw new BusinessException(Problem.PUSH_DISABLED::code);
-        if (!store.register(owner, validate(endpoint))) throw new BusinessException(Problem.DEVICES::code);
+        if (push.publicKey() == null) throw new BusinessException(NotificationError.PUSH_DISABLED::code);
+        if (!store.register(owner, validate(endpoint))) throw new BusinessException(NotificationError.DEVICES::code);
     }
 }

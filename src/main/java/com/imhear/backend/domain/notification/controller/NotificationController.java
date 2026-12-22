@@ -3,7 +3,6 @@ package com.imhear.backend.domain.notification.controller;
 import com.imhear.backend.domain.member.domain.MemberIdentity;
 import com.imhear.backend.domain.notification.dto.Inbox;
 import com.imhear.backend.domain.notification.service.NotificationService;
-import com.imhear.backend.domain.notification.service.Problem;
 import com.imhear.backend.global.error.*;
 import jakarta.validation.Valid;
 import java.util.UUID;

@@ -30,21 +30,21 @@ public class NotificationService {
     public void add(String owner, Inbox.NewRule rule) {
         validate(rule.symbol());
         switch (store.add(owner, rule)) {
-            case DUPLICATE -> throw new BusinessException(Problem.DUPLICATE::code);
-            case LIMIT -> throw new BusinessException(Problem.LIMIT::code);
+            case DUPLICATE -> throw new BusinessException(NotificationError.DUPLICATE::code);
+            case LIMIT -> throw new BusinessException(NotificationError.LIMIT::code);
             case CREATED -> {}
         }
     }
 
     public void update(String owner, Inbox.Settings settings) {
         if (settings.watched().stream().distinct().count() != settings.watched().size())
-            throw new BusinessException(Problem.INVALID::code);
+            throw new BusinessException(NotificationError.INVALID::code);
         settings.watched().forEach(NotificationService::validate);
         store.update(owner, settings);
     }
 
     private static void validate(String symbol) {
         if (!java.util.Set.of("005930", "000660", "035420", "005380", "035720", "373220")
-                .contains(symbol)) throw new BusinessException(Problem.INVALID::code);
+                .contains(symbol)) throw new BusinessException(NotificationError.INVALID::code);
     }
 }
