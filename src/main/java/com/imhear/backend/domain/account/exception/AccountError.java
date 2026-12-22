@@ -8,6 +8,9 @@ public enum AccountError implements BusinessErrorCode {
     PROVIDER_UNAVAILABLE,
     INVALID_RESPONSE,
     PRICE_OUT_OF_RANGE,
+    INVALID_ORDER,
+    CAPACITY_EXCEEDED,
+    EXPIRED,
     ACCOUNT_MISMATCH;
 
     @Override

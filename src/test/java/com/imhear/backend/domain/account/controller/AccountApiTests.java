@@ -14,6 +14,7 @@ import com.imhear.backend.domain.member.service.EmailPasswordService;
 import com.imhear.backend.domain.member.service.MemberTokenService;
 import com.imhear.backend.global.error.BusinessException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -59,9 +60,10 @@ class AccountApiTests {
         when(members.security(MEMBER)).thenReturn(new PasswordRequests.SecurityState(true, passkey));
     }
 
-    @Test
-    void anonymousCannotListAccounts() throws Exception {
-        mvc.perform(get(ROOT))
+    @ParameterizedTest
+    @ValueSource(strings = {ROOT, ROOT + "/paper/orders"})
+    void anonymousCannotReadAccounts(String path) throws Exception {
+        mvc.perform(get(path))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
@@ -69,7 +71,9 @@ class AccountApiTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {ROOT, ROOT + "/paper/balance", ROOT + "/paper/holdings", "/api/v1/orders"})
+    @ValueSource(
+            strings = {ROOT, ROOT + "/paper/balance", ROOT + "/paper/holdings", ROOT + "/paper/orders", "/api/v1/orders"
+            })
     void registeredPasskeyIsRequired(String path) throws Exception {
         login(false);
         mvc.perform(get(path).header("Authorization", AUTH))
@@ -127,6 +131,33 @@ class AccountApiTests {
                 .andExpect(jsonPath("$.holdings").isEmpty());
     }
 
+    @Test
+    void orderHistoryUsesOnlyBearerIdentityAndReturnsPrivateDailyRows() throws Exception {
+        login(true);
+        var order = new PaperOrderRow("0000123", "005930", "BUY", 5, 70000, 2, 3);
+        when(accounts.orders(MEMBER, "paper"))
+                .thenReturn(new PaperOrderHistory("paper", LocalDate.of(2026, 12, 1), List.of(order)));
+        mvc.perform(get(ROOT + "/paper/orders")
+                        .param("memberId", "another-member")
+                        .param("date", "1990-01-01")
+                        .header("Authorization", AUTH))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.accountId").value("paper"))
+                .andExpect(jsonPath("$.date").value("2026-12-01"))
+                .andExpect(jsonPath("$.orders[0].orderNumber").value("0000123"))
+                .andExpect(jsonPath("$.orders[0].symbol").value("005930"))
+                .andExpect(jsonPath("$.orders[0].side").value("BUY"))
+                .andExpect(jsonPath("$.orders[0].quantity").value(5))
+                .andExpect(jsonPath("$.orders[0].price").value(70000))
+                .andExpect(jsonPath("$.orders[0].filledQuantity").value(2))
+                .andExpect(jsonPath("$.orders[0].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.orders[0].remainingQuantity").value(3))
+                .andExpect(jsonPath("$.memberId").doesNotExist())
+                .andExpect(jsonPath("$.accountNumber").doesNotExist());
+        verify(accounts).orders(MEMBER, "paper");
+    }
+
     @ParameterizedTest
     @CsvSource({
         "NOT_FOUND,404,false",
@@ -150,12 +181,19 @@ class AccountApiTests {
                 .andReturn();
         assertThat(result.getResponse().getContentAsString())
                 .doesNotContain("private-provider-response", "another-member", "test-token");
+        when(accounts.orders(MEMBER, "other")).thenThrow(new BusinessException(error));
+        mvc.perform(get(ROOT + "/other/orders").header("Authorization", AUTH))
+                .andExpect(status().is(expected))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.code").value(error.code()))
+                .andExpect(jsonPath("$.retryable").value(retryable));
     }
 
     @Test
     void openApiIncludesReadOnlyBearerOperations() throws Exception {
         var docs = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
-        for (var path : List.of(ROOT, ROOT + "/{accountId}/balance", ROOT + "/{accountId}/holdings")) {
+        for (var path : List.of(
+                ROOT, ROOT + "/{accountId}/balance", ROOT + "/{accountId}/holdings", ROOT + "/{accountId}/orders")) {
             docs.andExpect(jsonPath("paths['" + path + "'].get.security[0].accessToken")
                             .isArray())
                     .andExpect(jsonPath("paths['" + path + "'].get.responses['200'].content")

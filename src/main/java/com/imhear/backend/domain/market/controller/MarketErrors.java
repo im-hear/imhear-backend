@@ -10,7 +10,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @Order(0)
-@RestControllerAdvice(assignableTypes = MarketController.class)
+@RestControllerAdvice(
+        assignableTypes = {MarketController.class, MarketIndexController.class, MarketRankingController.class})
 class MarketErrors {
     @ExceptionHandler(MarketFailure.class)
     ResponseEntity<MarketData.ApiError> failure(MarketFailure error) {
