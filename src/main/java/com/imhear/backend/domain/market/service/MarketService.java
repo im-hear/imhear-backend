@@ -205,11 +205,8 @@ public class MarketService {
             // 수집된 분만 집계하고 미수집 구간은 가상의 봉으로 채우지 않는다.
             var groups = new TreeMap<Instant, List<JsonNode>>();
             var seen = new HashSet<Instant>();
+            var sources = Set.of(settings.provider() + "-ticks", settings.provider() + "-rest-minute");
             String source = raw.isEmpty() ? settings.provider() + "-ticks" : text(document(raw.getFirst()), "source");
-            if (!Set.of(settings.provider() + "-ticks", settings.provider() + "-rest-minute")
-                    .contains(source)) {
-                throw MarketFailure.unavailable();
-            }
             Instant previous = null;
             for (String item : raw) {
                 JsonNode n = document(item);
@@ -220,7 +217,8 @@ public class MarketService {
                         || !seen.add(time)
                         || (previous != null && time.isBefore(previous))
                         || n.path("intervalSeconds").asInt() != 60
-                        || !text(n, "source").equals(source)
+                        || !sources.contains(text(n, "source"))
+                        || (!settings.provider().equals("kiwoom") && !source.equals(text(n, "source")))
                         || !text(n, "status").equals("provisional")
                         || !text(n, "coverage").equals("unknown")) {
                     throw MarketFailure.unavailable();
@@ -236,6 +234,7 @@ public class MarketService {
                         throw MarketFailure.unavailable();
                     }
                 }
+                if (!source.equals(text(n, "source"))) source = "kiwoom-mixed";
                 volume(n);
                 positiveLong(n, "version");
                 Instant bucket =
@@ -244,8 +243,11 @@ public class MarketService {
                 previous = time;
             }
             var result = new ArrayList<MarketData.Bar>();
+            Instant priorMinute = null;
             for (var entry : groups.entrySet()) {
-                result.add(aggregate(entry.getKey(), entry.getValue(), interval));
+                var members = entry.getValue();
+                result.add(aggregate(entry.getKey(), members, interval, gapBefore(priorMinute, members.getFirst())));
+                priorMinute = instant(members.getLast(), "start");
             }
             return new MarketData.Bars(
                     1,
@@ -263,17 +265,36 @@ public class MarketService {
         }
     }
 
-    private MarketData.Bar aggregate(Instant start, List<JsonNode> members, int interval) {
+    private String gapBefore(Instant previous, JsonNode first) {
+        if (previous == null) return "none";
+        var current = instant(first, "start");
+        if (current.equals(previous.plusSeconds(60))) return "none";
+        var prior = previous.atZone(KRX_ZONE);
+        var next = current.atZone(KRX_ZONE);
+        // A day change alone cannot prove that no session was missed.
+        if (next.toLocalTime().equals(java.time.LocalTime.of(9, 0))
+                && prior.toLocalTime().equals(java.time.LocalTime.of(19, 59))
+                && prior.toLocalDate()
+                        .toString()
+                        .equals(first.path("previousTradingDay").asString(""))) return "closed";
+        return "unknown";
+    }
+
+    private MarketData.Bar aggregate(Instant start, List<JsonNode> members, int interval, String gap) {
+        String source = text(members.getFirst(), "source");
         BigDecimal high = BigDecimal.ZERO;
         BigDecimal low = new BigDecimal("999999999999");
         long volume = 0;
         StringBuilder revisions = new StringBuilder();
         for (var n : members) {
+            if (!source.equals(text(n, "source"))) source = "kiwoom-mixed";
             high = high.max(new BigDecimal(price(n, "high")));
             low = low.min(new BigDecimal(price(n, "low")));
             volume = Math.addExact(volume, volume(n));
             revisions
                     .append(instant(n, "start"))
+                    .append(':')
+                    .append(text(n, "source"))
                     .append(':')
                     .append(positiveLong(n, "version"))
                     .append(';');
@@ -296,7 +317,8 @@ public class MarketService {
                 volume,
                 revision,
                 members.size(),
-                text(members.getFirst(), "source"),
+                gap,
+                source,
                 "provisional",
                 "unknown");
     }

@@ -22,6 +22,8 @@ public class AuthenticationOpenApiConfiguration {
             var paths = api.getPaths();
             for (String path : List.of(
                     "/api/v1/auth/logout-all",
+                    "/api/v1/agent/market/analysis",
+                    "/api/v1/agent/questions",
                     "/api/v1/members/security/passkeys/options",
                     "/api/v1/members/security/passkeys/confirm",
                     "/api/v1/members/security/recovery-codes/options",

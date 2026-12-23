@@ -25,6 +25,7 @@ public final class AuthRequestSizeFilter extends OncePerRequestFilter {
         String path = request.getRequestURI().substring(request.getContextPath().length());
         return !(path.startsWith("/api/v1/auth/")
                         || path.startsWith("/api/v1/accounts/")
+                        || path.startsWith("/api/v1/agent/")
                         || path.startsWith("/api/v1/members/security/"))
                 || !"POST".equals(request.getMethod());
     }

@@ -154,4 +154,35 @@ class KiwoomMarketTests {
                 .andExpect(content()
                         .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("private-db-host"))));
     }
+
+    @Test
+    void combinesDisjointMinutesWithoutInventingMissingVolume() throws Exception {
+        var start = Instant.parse("2026-12-07T00:00:00Z");
+        var end = start.plusSeconds(600);
+        String rest =
+                """
+            {"start":"2026-12-07T00:00:00Z","intervalSeconds":60,"open":"100","high":"105","low":"99","close":"104",
+            "volume":0,"version":1,"source":"kiwoom-rest-minute","status":"provisional","coverage":"unknown"}
+            """;
+        String tick = rest.replace("kiwoom-rest-minute", "kiwoom-ticks")
+                .replace("00:00:00Z", "00:01:00Z")
+                .replace(":0,", ":4,")
+                .replace("104", "102");
+        when(store.minuteBars(DATASET, "005930", start, end))
+                .thenReturn(List.of(rest, tick, tick.replace("00:01:00Z", "00:05:00Z")));
+        mvc.perform(get("/api/v1/bars/005930")
+                        .param("start", start.toString())
+                        .param("end", end.toString())
+                        .param("intervalMinutes", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("source").value("kiwoom-mixed"))
+                .andExpect(jsonPath("bars[0].source").value("kiwoom-mixed"))
+                .andExpect(jsonPath("bars[0].observedMinutes").value(2))
+                .andExpect(jsonPath("bars[0].close").value("102"))
+                .andExpect(jsonPath("bars[0].volume").value(4))
+                .andExpect(jsonPath("bars[1].gapBefore").value("unknown"));
+        when(store.minuteBars(DATASET, "005930", start, end)).thenReturn(List.of(rest, rest));
+        mvc.perform(get("/api/v1/bars/005930").param("start", start.toString()).param("end", end.toString()))
+                .andExpect(status().isServiceUnavailable());
+    }
 }
