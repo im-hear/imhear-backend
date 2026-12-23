@@ -64,8 +64,8 @@ class AnalysisApiTests {
         return post("/api/v1/agent/market/analysis")
                 .contentType("application/json")
                 .content("""
-{"symbol":"%s","query":"삼성전자 한 달 주가 흐름"}
-""".formatted(symbol));
+{"symbol":"%s","query":"%s 한 달 주가 흐름"}
+""".formatted(symbol, symbol));
     }
 
     @Test
@@ -95,5 +95,18 @@ class AnalysisApiTests {
         mvc.perform(ask("005930").with(jwt()).with(csrf()))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("MARKET_AGENT_UNAVAILABLE"));
+    }
+
+    @Test
+    void acceptsMarketOnlySymbolForAnalysis() throws Exception {
+        status = 200;
+        reply =
+                """
+{"symbol":"086280","status":"SUCCESS","answer":"최근 30일","horizon":"recent","sourceRef":"live-kiwoom-paper:086280:DAY:2025-01-02:2025-01-31","asOf":"2025-01-31T09:00:00Z"}
+""";
+        mvc.perform(ask("086280").with(jwt()).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.symbol").value("086280"));
+        assertThat(requestBody).contains("086280", "한 달");
     }
 }
